@@ -109,7 +109,7 @@ function trafnosc(t: string, z: Zabudowa): number {
 
 /** Obiekty, których limity łatwo pomylić z limitem budynku. */
 const DODATKI = pl(
-  /altan|(?<!\w)wiat(?:[aęy]|ami|ach|om)?(?!\w)|garaż|gospodarcz|mał\w+ architekt|ogrodz|nośnik|reklam|szyld|maszt|infrastruktur|sport|budowli|odpad|śmietnik|kiosk|sieci|anten|urządze\w+ (?:techniczn|budowlan)|latar|n\. ?p\. ?m|nad poziom\w* morza|okap|gzyms|attyk|cokoł|(?<!od poziomu )parteru|jednej kondygnacji|akcent|dominant|istniejąc\w+ (?:budyn|obiekt)|lukarn|komin|tymczasow|emitor|inn\w+ niż|pozostał\w+ (?:budynk|obiekt)|nie ?będąc\w* budynk|stanie istniejąc|(?:obiekt|budynk|zabudow)\w* (?:\w+ )?(?:towarzysząc|pomocnicz|uzupełniając)|portiern|łącznik|parterow|części\w* budynk|(?:przeznaczeni\w*|funkcji) (?:dopuszczaln|uzupełniając)/i,
+  /przeszkod|lotnicz|obiekt\w*,? o któr\w+ mowa|n\. ?p\. ?t|altan|(?<!\w)wiat(?:[aęy]|ami|ach|om)?(?!\w)|garaż|gospodarcz|mał\w+ architekt|ogrodz|nośnik|reklam|szyld|maszt|infrastruktur|sport|budowli|odpad|śmietnik|kiosk|sieci|anten|urządze\w+ (?:techniczn|budowlan)|latar|n\. ?p\. ?m|nad poziom\w* morza|okap|gzyms|attyk|cokoł|(?<!od poziomu )parteru|jednej kondygnacji|akcent|dominant|istniejąc\w+ (?:budyn|obiekt)|lukarn|komin|tymczasow|emitor|inn\w+ niż|pozostał\w+ (?:budynk|obiekt)|nie ?będąc\w* budynk|stanie istniejąc|(?:obiekt|budynk|zabudow)\w* (?:\w+ )?(?:towarzysząc|pomocnicz|uzupełniając)|portiern|łącznik|parterow|części\w* budynk|(?:przeznaczeni\w*|funkcji) (?:dopuszczaln|uzupełniając)/i,
 );
 /** Dalej w zdaniu są wyjątki i warunki dodatkowe, a nie sam limit. */
 const WYJATEK_OD = pl(
@@ -123,7 +123,7 @@ const INNY_WYMIAR = pl(/(?:odległoś|szerokoś|długoś|głębokoś|promieni|ś
 /** „Na działkach większych niż 900 m²” mówi, kiedy limit obowiązuje, a nie ile wynosi. */
 const WARUNEK = pl(/dział\w+ (?:budowlan\w+ )?(?:o powierzchni |większ|mniejsz|powyżej|poniżej|do |od )[^\d]{0,40}$/i);
 const STREFA = pl(
-  /(?:^|\s)(?:w|dla|na obszarze|w granicach|w obrębie|w zasięgu)\s+(?:\w+\s+){0,2}(?:stref\w*|jednost\w+ (?:urbanistyczn|struktural|planistyczn)\w*)/i,
+  /(?:^|\s)(?:w|dla|na|na obszarze|w granicach|w obrębie|w zasięgu)\s+(?:\w+\s+){0,2}(?:stref\w*|jednost\w+ (?:urbanistyczn|struktural|planistyczn)\w*|obszar\w+ (?:\w+ )?chronion\w*)/i,
 );
 /** „Dopuszcza się zwiększenie powierzchni zabudowy do 90%” to wyjątek pod warunkami, a nie limit terenu. */
 const ODSTEPSTWO = pl(/(?:zwiększeni|podwyższeni|obniżeni|zmniejszeni|przekroczeni)\w+\s+(?:\w+\s+){0,4}$/i);
@@ -193,15 +193,22 @@ export function limityZTekstu(
   // Bez paragrafu o tym terenie każda liczba byłaby cudza.
   if (symbol && !w.znaleziono) return { limity: [], wStrefie: [] };
   const moj = symbol ? naszTeren(symbol).dotyczy : () => false;
-  const obcy = (t: string) => (NAZWANY_TEREN.test(t) || ZACZYNA_SYMBOLEM.test(t)) && !moj(t) && !WYJATEK.test(t);
+  const nazwany = (t: string) => (NAZWANY_TEREN.test(t) || ZACZYNA_SYMBOLEM.test(t)) && !WYJATEK.test(t);
+  /** O czyim terenie jest punkt, mówi najbliższy zapis z symbolem: „§ 19. Obszar C: 6. Teren C4.1U1: a) wysokość…”. */
+  const nasz = (p: Punkt, wspolny: boolean): boolean => {
+    const poczatek = p.tekst.slice(0, 320);
+    if (nazwany(poczatek) && !moj(poczatek)) return false;
+    if (nazwany(poczatek.slice(0, 90))) return true;
+    const wyzej = p.nad.find(nazwany);
+    return wyzej === undefined ? wspolny || [poczatek, ...p.nad].some(moj) : moj(wyzej);
+  };
   const lista = w.czesci.flatMap(({ tekst, oTerenie }) => {
     // W paragrafie z wieloma terenami (na przykład w tabeli) limit bez wskazanego terenu może być cudzy.
     const wspolny = !oTerenie || !symbol || moj(naglowek(tekst));
     return punkty(tekst)
       .filter((p) => {
         if (tabela(p.tekst) || /należy (?:przez to )?rozumieć/i.test(p.tekst)) return false;
-        const drabina = [p.tekst.slice(0, 320), ...p.nad];
-        return !(symbol && drabina.some(obcy)) && (wspolny || drabina.some(moj));
+        return !symbol || nasz(p, wspolny);
       })
       .map((p) => ({ ...p, oTerenie, naglowek: naglowek(tekst) }));
   });
@@ -276,8 +283,9 @@ export function limityZTekstu(
         // Przy dachu stromym gzyms jest niżej niż kalenica, a przy płaskim attyka to już szczyt budynku.
         const oCzesci = /płaski/i.test(kontekst) ? kontekst.replace(/(?:gzyms|okap|attyk)\S*/gi, '') : kontekst;
         if (DODATKI.test(oCzesci) || INNY_WYMIAR.test(przed) || (metry && WARUNEK.test(przed))) return [];
-        // Pierwsza liczba zakresu „0,1–1,6” to minimum.
-        const minTu = MINIMUM.test(przed) || /^\s*(?:[-–—÷]|do)\s*\d/.test(t.slice(q.do));
+        // Pierwsza liczba zakresu „0,1–1,6” albo „0,4 < In < 1,2” to minimum.
+        const minTu =
+          MINIMUM.test(przed) || /^\s*(?:(?:[-–—÷]|do)\s*\d|(?:\([^)]{0,60}\)\s*)?[<≤])/.test(t.slice(q.do));
         const maksTu = MAKSIMUM.test(przed);
         const czolo = `${zGory ? rodzic : ''} ${caly.slice(0, poczatek)} ${i === 0 ? przed : ''}`;
         // „Nie może być niższa niż: a) w terenie 1UM – 25 m”: kierunek limitu stoi w punkcie nadrzędnym.
@@ -373,19 +381,17 @@ export function limityZTekstu(
     .find((k) => k.some((x) => x.waga >= Math.max(...wysokosci.map((y) => y.waga)) - 1));
   dodaj('wysokosc', wezsze ?? wysokosci, 'mniejszy');
   const KONDYGNACJE = pl(/wysokoś\w*|kondygnacj\w*/i);
-  dodaj(
-    'kondygnacje',
-    [
-      ...znajdz(KONDYGNACJE, 'kondygn\\p{L}*(?! podziemn)', [2, 60], 'gora', 'caly'),
-      ...znajdz(
-        pl(/(?:liczb\w+|ilość) kondygnacj\w*(?: nadziemn\w+)?/i),
-        '(?![\\d%]|[.,]\\d|\\s*(?:%|m\\b|m²|m2|miejsc|kondyg))',
-        [1, 60],
-        'gora',
-      ),
-    ],
-    'mniejszy',
-  );
+  const kondygnacje = [
+    ...znajdz(KONDYGNACJE, 'kondygn\\p{L}*(?! podziemn)', [2, 60], 'gora', 'caly'),
+    ...znajdz(
+      pl(/(?:liczb\w+|ilość) kondygnacj\w*(?: nadziemn\w+)?/i),
+      '(?![\\d%]|[.,]\\d|\\s*(?:%|m\\b|m²|m2|miejsc|kondyg))',
+      [1, 60],
+      'gora',
+    ),
+  ];
+  const przyPlaskim = kondygnacje.filter((k) => /płaski/i.test(k.kontekst));
+  dodaj('kondygnacje', przyPlaskim.length ? przyPlaskim : kondygnacje, 'mniejszy');
   if (TYPY_DOMOW[zabudowa])
     dodaj(
       'minDzialka',

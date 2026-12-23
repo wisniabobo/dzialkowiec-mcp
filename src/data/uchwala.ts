@@ -285,12 +285,13 @@ export function wZakresie(t: string, symbol: string): boolean {
 
 /**
  * Rozpoznaje teren w tekście: po symbolu, w zakresie „1MN–9MN” albo po symbolu całej grupy, bo „w terenach MN”
- * dotyczy także 4MN. Liczba pojedyncza („dla terenu U”) to już osobny teren, a nie grupa.
+ * dotyczy także 4MN. Liczba pojedyncza („dla terenu U”) to już osobny teren, a nie grupa;
+ * MWU-1 też nie należy do MWU, bo to nazwy dwóch rodzajów terenu.
  */
 export function oTerenie(symbol: string): { wprost: (t: string) => boolean; dotyczy: (t: string) => boolean } {
   const s = symbol.replace(/\s/g, '');
   const wzor = wzorSymbolu(symbol);
-  const litery = s.match(/^\d+\.?(\p{L}.*)$/u)?.[1] ?? s.match(/^(.*\p{L})[-–.]?\d+$/u)?.[1];
+  const litery = s.match(/^\d+\.?(\p{L}.*)$/u)?.[1] ?? s.match(/^(.*\p{L})\.?\d+$/u)?.[1];
   const grupa = litery
     ? new RegExp(
         `(?:[Tt]eren(?:y|ów|om|ach|ami)|symbolami)[^.;:]{0,120}?(?<!\\d[a-z]?[-–.\\s]?)${wzorSymbolu(litery).source}(?!\\s\\d)`,
@@ -337,7 +338,7 @@ const LIMIT = pl(
 const WYSOKOSC = /wysokoś[^§]{0,200}?\d+([.,]\d+)?\s*m\b/i;
 const INTENSYWNOSC = pl(/intensywnoś\w* zabudowy[^§]{0,160}?\d|powierzchni\w* zabudowy[^§]{0,200}?\d+\s*%/i);
 const WAZNE =
-  /intensywnoś|wysokoś[ćc]i? (zabudowy|budynk)|biologicznie czynn|powierzchni(a|ę|i)? zabudowy|miejsc (parkingow|postojow|do parkowania)|stanowisk|lini[eaię] zabudowy|kondygnacj|geometri|kąt nachylenia|przeznaczeni/i;
+  /intensywnoś|wysokoś[ćc]i? (zabudowy|budynk)|(?:maks|najwyższ|dopuszczaln)\S* wysokoś|wysokoś[ćc]:|biologicznie czynn|powierzchni(a|ę|i)? zabudowy|miejsc (parkingow|postojow|do parkowania)|stanowisk|lini[eaię] zabudowy|kondygnacj|geometri|kąt nachylenia|przeznaczeni/i;
 /** Wskaźnik miejsc postojowych: „1,2 miejsca na 1 mieszkanie”, „30 miejsc na 1000 m²”, „1 m.p. na 1 mieszkanie”. */
 const WSKAZNIK_MIEJSC =
   /\d[^§;]{0,60}?(miejsc|stanowisk|m\. ?p\.)[^§;]{0,60}?\bna\s+(każd|jed|1 |\d+)|(miejsc|stanowisk)[^§;]{0,80}?\d[^§;]{0,30}?\bna\s+(każd|jed|1 |\d+)/i;
@@ -366,7 +367,7 @@ export const poziom = (l: string): number => {
 /** Symbol w tekście: „MW.1”, „12MN/U”, „105.03-MW1”, „1Kz-MN”. Zwykłe słowo pisane wielką literą nim nie jest. */
 const SYMBOL_W_TEKSCIE = '(?:\\d[\\d.]{0,7}[-_.\\s]?)?[A-ZŁŚŻ]{1,5}[a-z]{0,2}(?![\\p{L}\\d]*[a-ząćęłńóśźż])';
 export const NAZWANY_TEREN = new RegExp(
-  `(?:(?:[Tt]eren|[Oo]bszar)\\p{L}*:?\\s+(?:o?znaczon\\p{L}+\\s+)?(?:na rysunku planu\\s+)?(?:symbol\\p{L}*:?\\s+)?|symbol\\p{L}*:?\\s+)(?:od\\s+)?(?:\\d{1,3}\\s?[-–—]\\s?)?${SYMBOL_W_TEKSCIE}`,
+  `(?:(?:[Tt]eren|[Oo]bszar)\\p{L}*:?\\s+(?:o?znaczon\\p{L}+\\s+)?(?:na rysunku planu\\s+)?(?:symbol\\p{L}*:?\\s+(?:przeznaczenia\\s+)?)?|symbol\\p{L}*:?\\s+(?:przeznaczenia\\s+)?)[„"”']?(?:od\\s+)?(?:\\d{1,3}\\s?[-–—]\\s?)?${SYMBOL_W_TEKSCIE}`,
   'u',
 );
 /** Punkt, który zaczyna się od symbolu: „b) 34MW,U i 35MW,U – do czterech kondygnacji”. */
@@ -389,6 +390,47 @@ const MIMOCHODEM = pl(
 /** Stawka opłaty planistycznej („w wysokości 30%”) to nie limit zabudowy. */
 const bezOplat = (p: string): string =>
   p.replace(/[^.;]*(?:staw(?:k|ek)|wzrost\p{L}* wartości|opłat\p{L}* planistyczn)[^.;]*/giu, ' ');
+
+/** Skróty i zapisy, które znaczą to samo co pełne zdanie. */
+const ujednolic = (t: string): string =>
+  t
+    .replace(/(?<!\p{L})w\. ?i\. ?z\.?(?=\s)/giu, 'wskaźnik intensywności zabudowy')
+    // „max. % powierzchni zabudowanej - 40” i „min./max. wskaźnik intensywności – 0,8/1,2”.
+    .replace(/(%[ \t]+powierzchni[^\d;%,\n]{3,60}?[-–:]\s*\d+(?:[.,]\d+)?)(?![\d%]|[.,]\d)/gi, '$1%')
+    .replace(/(min\.?\s*\/\s*ma(?:x|ks)\.?[^\d\n]{3,60}\d+[.,]\d+)\s*\/\s*(?=\d)/gi, '$1–');
+
+/**
+ * Tabela „numer, ustalenie, wartość” z planów sprzed lat: po wyjęciu z PDF-a każdy wiersz zaczyna się kolejnym numerem,
+ * jednostka stoi w nazwie, a wartość na końcu. Taki wiersz zamieniamy na zwykły punkt: „wysokość zabudowy: 35 m”.
+ */
+function wiersze(t: string): string[] {
+  const linie = t.split('\n');
+  const wynik: string[] = [];
+  for (let i = 0; i < linie.length; i++) {
+    const tabela: string[] = [];
+    let k = i;
+    for (; k < linie.length; k++) {
+      const l = linie[k] as string;
+      const nr = /^\s*(\d{1,2}) ?(?=\p{L}{3})/u.exec(l);
+      if (nr && Number(nr[1]) === tabela.length + 1) tabela.push(l.slice(nr[0].length));
+      else if (!tabela.length || poziom(l) < 9) break;
+      else tabela[tabela.length - 1] += ` ${l}`;
+    }
+    const wartosci = tabela.map((w) => /^(.*?\p{L}.*?)\s(\d+(?:[.,]\d+)?)\s*$/u.exec(w.trim()));
+    if (tabela.length < 3 || wartosci.filter(Boolean).length < tabela.length / 2) {
+      wynik.push(linie[i] as string);
+      continue;
+    }
+    for (const w of wartosci) {
+      if (!w) continue;
+      const [, nazwa = '', v] = w;
+      const j = /[[(]\s*(%|m2|m²|m)(?![\p{L}\d²])/u.exec(nazwa)?.[1] ?? '';
+      wynik.push(`– ${nazwa.replace(/[[(][^)\]]*[)\]]/g, '').trim()}: ${v}${j === '%' ? '%' : ` ${j}`}`);
+    }
+    i = k - 1;
+  }
+  return wynik;
+}
 
 /** „§ 30. 1. Dla terenu 1ZP…” dzielimy na paragraf i ustęp, żeby ustęp 25. o innym terenie nie wyglądał na jego część. */
 const zUstepami = (p: string): string => p.replace(/^(§ ?\d+[a-z]?\.?)\s+(?=\d+[a-z]?\.\s)/, '$1\n');
@@ -450,8 +492,28 @@ function bezUwag(tekst: string): string {
   return uwagi ? tekst.slice(0, koniec + uwagi.index) : tekst;
 }
 
+/** Początek paragrafu albo karty terenu. Odesłanie na początku wiersza („§ 15 uchwały”, „§ 8 ust. 2”) nim nie jest. */
+const POCZATEK_PARAGRAFU =
+  /\n(?=\s*(?:§ ?\d+[a-z]?\.?(?!\s*(?:ust\.|pkt|lit\.|uchwał|niniejsz|otrzymuj|(?:oraz|i|lub|do|w|z)\s|[,;)–-]))|(?:(?:\d+[.)]\s*)?KARTA TERENU|\d+[.)]\s*Karta terenu)(?!\p{L})))/u;
+/** Numery paragrafów rosną. „§ 15.” w środku § 20 to dalszy ciąg zdania „zgodnie z ustaleniami § 15.”. */
+function podzielNaParagrafy(t: string): string[] {
+  const wynik: string[] = [];
+  let ostatni = 0;
+  for (const p of t.split(POCZATEK_PARAGRAFU)) {
+    const nr = Number(/^\s*§ ?(\d+)/.exec(p)?.[1] ?? 0);
+    if (nr > 1 && nr < ostatni && wynik.length) {
+      wynik[wynik.length - 1] += `\n${p}`;
+      continue;
+    }
+    wynik.push(p);
+    if (nr) ostatni = nr;
+  }
+  return wynik;
+}
+
 /** Zapisy jednego terenu w osobnej karcie: „10. KARTA TERENU NR 010 1) SYMBOL I NR TERENU: 5U”. */
-const KARTA = /^\s*(?:\d+[.)]\s*)?KARTA TERENU(?!\p{L})/u;
+const KARTA =
+  /^\s*(?:§ ?\d+[a-z]?\.?\s*)?(?:(?:\d+[.)]\s*)?KARTA TERENU|\d+[.)]\s*Karta terenu|Karta terenu)(?!\p{L})/u;
 
 /** Zdanie otwierające ustęp: do pierwszego punktu wyliczenia albo następnego ustępu. */
 export function naglowek(u: string): string {
@@ -477,9 +539,7 @@ export function wyciagZUchwaly(tekst: string, symbol: string | undefined, maks =
   if (!/§ ?\d|KARTA TERENU/.test(tekst))
     return { tresc: okolice(tekst, symbol), znaleziono: false, symbole: [], czesci: [] };
   const { wprost, dotyczy } = symbol ? oTerenie(symbol) : { wprost: () => false, dotyczy: () => false };
-  const surowe = bezUwag(tekst)
-    .split(/\n(?=\s*(?:§ ?\d+[a-z]?\.?|(?:\d+[.)]\s*)?KARTA TERENU(?!\p{L})))/u)
-    .map((p) => zUstepami(p.trim()));
+  const surowe = podzielNaParagrafy(bezUwag(tekst)).map((p) => wiersze(ujednolic(zUstepami(p.trim()))).join('\n'));
   // „§ 22. Dla terenu, o którym mowa w § 21, ustala się…”: dopisujemy w nawiasie symbol, o który chodzi.
   const paragrafy = surowe.map((p) =>
     p.replace(
