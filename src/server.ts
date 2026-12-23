@@ -4,8 +4,11 @@ import { z } from 'zod';
 import * as A from './analiza.js';
 import { dxfKoncepcji } from './cad/geodezja.js';
 import { BladZrodla, sprobuj } from './data/http.js';
-import { rysunekPlanu, uchwalyPlanu } from './data/plany.js';
+import { limityZTekstu } from './data/limity.js';
+import { zaCzas } from './data/pamiec.js';
+import { rysunekPlanu, type StanPlanistyczny } from './data/plany.js';
 import { pobierzPubliczny } from './data/publiczny.js';
+import { numeryStron, STRON_NARAZ, stronySkanu } from './data/skan.js';
 import { pobierzTransakcje, type Transakcja } from './data/transakcje.js';
 import { znajdzZapisy } from './data/uchwala.js';
 import { KATEGORIE, type Kategoria } from './data/zagrozenia.js';
@@ -151,10 +154,40 @@ async function znajdz(q: string): Promise<A.Teren> {
   return A.wczytaj(t.wybor);
 }
 
+/**
+ * Czat nie podał limitów. Przy planie miejscowym sięgamy po uchwałę, a strefa planu ogólnego wchodzi w grę tylko
+ * wtedy, gdy planu miejscowego nie ma, bo to on wiąże przy pozwoleniu.
+ */
+async function limityBezPodania(
+  t: A.Teren,
+  s: StanPlanistyczny,
+  zabudowa: Zabudowa,
+): Promise<{ ustalenia: Ustalenia; opis?: string }> {
+  if (s.mpzp.jest !== false) {
+    const x = await zaCzas(`limity|${t.nazwa}|${zabudowa}`, () => sprobuj(A.limityZUchwaly(s, zabudowa)), 25_000);
+    const z = x?.dane.ok ? x.dane.dane : null;
+    if (z)
+      return {
+        ustalenia: A.ustaleniaZLimitow(z.limity, zabudowa, t.dzialka.powierzchnia),
+        opis: `uchwała dla terenu ${z.symbol}, odczyt automatyczny; sprawdź go przez czytaj_uchwale: ${z.url}`,
+      };
+  }
+  if (s.mpzp.jest || s.mpzp.rysunek)
+    return {
+      ustalenia: {},
+      opis: 'BRAK LIMITÓW Z PLANU: to tylko założenia programu. Działka jest na rysunku planu miejscowego, więc odczytaj limity z uchwały i policz jeszcze raz',
+    };
+  const z0 = A.limityZPlanuOgolnego(s);
+  if (!z0) return { ustalenia: {} };
+  return {
+    ustalenia: Object.fromEntries(Object.entries(z0.ustalenia).filter(([, v]) => v !== undefined)),
+    opis: `${z0.opis}; to górna granica, a nie zapis planu miejscowego`,
+  };
+}
+
 async function policzDla(t: A.Teren, p: Parametry): Promise<A.Analiza> {
   let u = ustalenia(p);
   let zrodlo: string | undefined;
-  // Bez żadnych limitów z rozmowy sięgamy po strefę planu ogólnego. To górna granica, a nie zapis planu miejscowego.
   if (
     u.intensywnosc === undefined &&
     u.zabudowa === undefined &&
@@ -162,10 +195,10 @@ async function policzDla(t: A.Teren, p: Parametry): Promise<A.Analiza> {
     u.kondygnacje === undefined
   ) {
     const s = await sprobuj(A.plan(t));
-    const z0 = s.ok ? A.limityZPlanuOgolnego(s.dane) : null;
-    if (z0) {
-      u = { ...Object.fromEntries(Object.entries(z0.ustalenia).filter(([, v]) => v !== undefined)), ...u };
-      zrodlo = z0.opis;
+    if (s.ok) {
+      const z = await limityBezPodania(t, s.dane, p.zabudowa as Zabudowa);
+      u = { ...z.ustalenia, ...u };
+      zrodlo = z.opis;
     }
   }
   return A.policz(
@@ -299,6 +332,32 @@ export async function plikiRaportu(
   ];
 }
 
+/** Tyle czekamy na duży plik, zanim poprosimy o ponowienie; część programów zrywa wywołanie po minucie. */
+const CZEKANIE = 45_000;
+
+const INACZEJ =
+  'Otwórz ten adres w przeglądarce i wgraj plik do rozmowy albo wklej paragraf o terenie, a czat odczyta limity z niego.';
+
+const opisUchwal = (u: A.ZrodloUchwaly[]): string | false =>
+  u.length > 0 && `Uchwały:\n${u.map((x) => `- ${x.tytul}: ${x.url}`).join('\n')}`;
+
+/** Skan uchwały: czat czyta strony wzrokiem i sam szuka właściwego paragrafu. */
+async function pokazSkan(url: string, symbol: string | undefined, strony?: string): Promise<Wynik> {
+  const { dane } = await pobierzPubliczny(url);
+  if (dane.toString('latin1', 0, 5) !== '%PDF-')
+    throw new BladZrodla('Uchwała', 'strony można pokazać tylko z pliku PDF', 415);
+  const s = await stronySkanu(dane, numeryStron(strony));
+  if (!s.strony.length)
+    throw new BladZrodla('Uchwała', `na tych stronach nie ma obrazu (plik ma ${s.razem} str.). ${INACZEJ}`, 404);
+  const w = tekst(
+    `Źródło: ${url} (skan, ${s.razem} str.). Poniżej strony ${s.strony.map((x) => x.nr).join(', ')}.`,
+    `Program nie czyta skanów, więc odczytaj je sam${symbol ? ` i znajdź zapisy o terenie ${symbol}` : ''}: wysokość, intensywność, powierzchnia zabudowy, zieleń, parking. Kolejne strony pokaże parametr „strony”, najwyżej ${STRON_NARAZ} naraz.`,
+    'Przepisz tylko liczby, które widać wyraźnie. Czego nie da się odczytać, tego nie zgaduj: napisz o tym i skieruj po wypis z planu do gminy.',
+  );
+  for (const x of s.strony) w.content.push(obraz(x.png));
+  return w;
+}
+
 export function utworzSerwer(o: OpcjeSerwera): McpServer {
   const s = new McpServer(
     {
@@ -323,18 +382,29 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
     bezpiecznie(async (p: { dzialka: string }) => {
       const t = await znajdz(p.dzialka);
       const czytaj = A.plan(t);
-      const [plan, zag] = await Promise.all([czytaj, A.zagrozenia(t, czytaj)]);
-      return tekst(
+      const [plan, zag, uchwaly, rys] = await Promise.all([
+        czytaj,
+        A.zagrozenia(t, czytaj),
+        czytaj.then(A.uchwaly),
+        czytaj.then((x) => (x.mpzp.rysunek && !x.mpzp.symbol ? sprobuj(rysunekPlanu(t.dzialka)) : null)),
+      ]);
+      const w = tekst(
         T.opisDzialki(t),
         '',
         T.opisPlanu(plan),
+        T.ostrzezenieTerenu(plan.mpzp.symbol),
+        opisUchwal(uchwaly) || (plan.mpzp.jest !== false && plan.mpzp.rysunek && T.gdzieUchwala(plan, t)),
         T.opisCzasuPozwolenia(t.ewid[0]?.id),
         '',
         T.opisZagrozen(zag),
         T.nieSprawdzone(),
         t.uwagi.length > 0 && `Zastrzeżenia: ${t.uwagi.join(' ')}`,
-        plan.mpzp.jest ? 'Dalej: sprawdz_plan (rysunek i uchwała), potem policz_chlonnosc z limitami z planu.' : null,
+        rys?.ok && rys.dane && T.ODCZYTAJ_RYSUNEK,
+        plan.mpzp.jest !== false &&
+          `Dalej: ${uchwaly.length ? 'czytaj_uchwale z linkiem i symbolem' : 'limity z uchwały'}, potem policz_chlonnosc z tymi limitami.`,
       );
+      if (rys?.ok && rys.dane) w.content.push(obraz(PNG.sync.write(rys.dane.png)));
+      return w;
     }),
   );
 
@@ -350,34 +420,37 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
     bezpiecznie(async (p: { dzialka: string; rysunek: boolean }) => {
       const t = await znajdz(p.dzialka);
       const plan = await A.plan(t);
-      const obow = plan.mpzp.akty.filter((a) => a.obowiazuje).slice(0, 3);
-      const [rys, ...uchw] = await Promise.all([
-        p.rysunek && plan.mpzp.jest ? sprobuj(rysunekPlanu(t.dzialka)) : null,
-        ...obow.map((a) => sprobuj(uchwalyPlanu(a.id))),
+      const [rys, uchwaly] = await Promise.all([
+        p.rysunek && plan.mpzp.rysunek !== false ? sprobuj(rysunekPlanu(t.dzialka)) : null,
+        A.uchwaly(plan),
       ]);
-      const linki = [
-        ...uchw.flatMap((u) => (u?.ok ? u.dane.map((d) => `${d.tytul.slice(0, 140)}: ${d.linki[0]}`) : [])),
-        ...plan.mpzp.linki.slice(0, 3),
-        ...(plan.pog?.uchwala ? [`Plan ogólny: ${plan.pog.uchwala}`] : []),
-      ];
-      const strony = obow.flatMap((a) => (a.strona ? [a.strona] : []));
+      const strony = plan.mpzp.akty.flatMap((a) => (a.obowiazuje && a.strona ? [a.strona] : [])).slice(0, 3);
       const atr = Object.entries(plan.mpzp.atrybuty)
-        .filter(([k, v]) => v && v.length < 160 && !/shape|objectid|gdb|^id|gml|geom|http/i.test(k + v))
+        .filter(
+          ([k, v]) => v && v.length < 160 && !/shape|objectid|gdb|^f?id$|gml|geom|http|organiz|wersj/i.test(k + v),
+        )
         .slice(0, 10);
+      const jestRysunek = !!rys?.ok && !!rys.dane;
       const w = tekst(
         T.naglowekDzialki(t),
         T.opisPlanu(plan),
+        T.ostrzezenieTerenu(plan.mpzp.symbol),
         atr.length > 0 && `Dane z urzędu: ${atr.map(([k, v]) => `${k}: ${v}`).join('; ')}`,
-        linki.length > 0 && `Uchwały:\n${linki.map((l) => `- ${l}`).join('\n')}`,
+        opisUchwal(uchwaly),
+        plan.pog?.uchwala && `Plan ogólny: ${plan.pog.uchwala}`,
         strony.length > 0 && `Rejestr Urbanistyczny: ${strony.join(' ')}`,
-        rys?.ok && rys.dane
-          ? 'Rysunek poniżej, działka w czerwonym obrysie, północ u góry.'
+        jestRysunek
+          ? plan.mpzp.symbol
+            ? `Rysunek poniżej, działka w czerwonym obrysie, północ u góry. Sprawdź na nim, czy cała działka leży w terenie ${plan.mpzp.symbol}, gdzie biegną linie zabudowy i strefy.`
+            : T.ODCZYTAJ_RYSUNEK
           : plan.mpzp.jest
-            ? 'Gmina nie udostępnia czytelnego rysunku planu. Poproś w urzędzie o wypis i wyrys.'
+            ? 'Gmina nie udostępnia rysunku planu. Poproś w urzędzie o wypis i wyrys.'
             : null,
-        linki.length > 0 && 'Dalej: czytaj_uchwale z linkiem i symbolem.',
+        uchwaly.length > 0
+          ? 'Dalej: czytaj_uchwale z linkiem i symbolem.'
+          : plan.mpzp.jest !== false && jestRysunek && T.gdzieUchwala(plan, t),
       );
-      if (rys?.ok && rys.dane) w.content.push(obraz(PNG.sync.write(rys.dane.png)));
+      if (jestRysunek) w.content.push(obraz(PNG.sync.write((rys.dane as { png: PNG }).png)));
       return w;
     }),
   );
@@ -386,18 +459,37 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
     'czytaj_uchwale',
     {
       title: 'Zapisy uchwały dla terenu',
-      description: 'Wyciąga z uchwały planu (PDF lub strona) paragraf dla danego symbolu i zasady parkowania.',
-      inputSchema: z.object({ url: z.string().max(600), symbol: z.string().max(20).optional().describe('np. 14MU') }),
+      description:
+        'Wyciąga z uchwały planu (PDF lub strona) zapisy dla symbolu i zasady parkowania, z limitami do sprawdzenia. Skan oddaje jako obrazy stron.',
+      inputSchema: z.object({
+        url: z.string().max(600),
+        symbol: z.string().max(24).optional().describe('np. 14MU'),
+        strony: z.string().max(20).optional().describe('tylko skan: strony do pokazania, np. „6-8”'),
+      }),
       annotations: odczyt,
     },
-    bezpiecznie(async (p: { url: string; symbol?: string }) => {
-      const { u, w, zmiany } = await znajdzZapisy(p.url, p.symbol);
+    bezpiecznie(async (p: { url: string; symbol?: string; strony?: string }) => {
+      if (p.strony) return pokazSkan(p.url, p.symbol, p.strony);
+      const x = await zaCzas(`${p.url}|${p.symbol}`, () => sprobuj(znajdzZapisy(p.url, p.symbol)), CZEKANIE);
+      if (!x)
+        return tekst('Plik z uchwałą jest duży i jeszcze się pobiera. Wywołaj to samo narzędzie za około pół minuty.');
+      const r = x.dane;
+      if (!r.ok) throw new BladZrodla('Uchwała', `${r.blad.replace(/^Uchwała: /, '')}. ${INACZEJ}`, 502);
+      const { u, w, zmiany, skan, pominiete } = r.dane;
+      if (!w.znaleziono && skan && !w.tresc) return pokazSkan(skan.url, p.symbol);
+      const z0 = A.zabudowaZSymbolu(p.symbol) ?? 'wielorodzinna';
       return tekst(
         `Źródło: ${u.url}${u.strony ? ` (${u.strony} str.)` : ''}`,
         p.symbol &&
           !w.znaleziono &&
-          `Nie znaleziono paragrafu dla ${p.symbol}. Symbole w tekście: ${w.symbole.join(', ') || 'brak'}.`,
-        w.tresc || 'W tekście nie ma zapisów o parametrach zabudowy.',
+          `Program nie znalazł paragrafu o terenie ${p.symbol}. Symbole w tekście: ${w.symbole.join(', ') || 'brak'}. Przeczytaj fragmenty niżej; jeśli nie ma w nich tego terenu, napisz to wprost i skieruj po wypis do gminy.`,
+        u.projekt &&
+          'UWAGA: to PROJEKT uchwały, a nie obowiązujący plan. Liczby mogły się zmienić przed głosowaniem, więc nie licz z nich PUM bez potwierdzenia w obowiązującym tekście.',
+        (u.projekt || !w.znaleziono) &&
+          pominiete.length > 0 &&
+          `Nie udało się pobrać: ${pominiete.map((x) => `${x.url} (${x.powod.replace(/^Uchwała: /, '')})`).join('; ')}. ${INACZEJ}`,
+        p.symbol && w.znaleziono && T.opisOdczytu(limityZTekstu(w, z0, p.symbol), p.symbol),
+        w.tresc || `W tekście nie ma zapisów o parametrach zabudowy. ${INACZEJ}`,
         zmiany.length > 0 && `Plan był zmieniany. Sprawdź też: ${zmiany.map((f) => `${f.opis}: ${f.url}`).join('; ')}`,
         !w.znaleziono &&
           u.pliki.length > 0 &&

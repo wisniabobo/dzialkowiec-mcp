@@ -148,8 +148,19 @@ export function tabelaHtml(t: string): Record<string, string>[] {
     const wiersze = (tabela.match(/<tr[\s\S]*?(?:<\/tr>|(?=<tr))/gi) ?? []).map(komorki).filter((w) => w.length);
     const pierwszy = wiersze[0];
     if (!pierwszy) continue;
-    if (pierwszy.length === 2 && wiersze.every((w) => w.length <= 2)) {
-      wynik.push(Object.fromEntries(wiersze.filter((w) => w.length === 2).map((w) => [w[0]?.s ?? '', w[1]?.s ?? ''])));
+    // Tytuł nad dwiema kolumnami („Obowiązujące MPZP”) to nie nagłówek kolumn.
+    const dwieKolumny = wiersze.every((w) => w.length <= 2) && wiersze.some((w) => w.length === 2);
+    if (dwieKolumny && (pierwszy.length === 2 || wiersze.length > 2)) {
+      wynik.push(
+        Object.fromEntries(
+          wiersze.flatMap((w): [string, string][] => {
+            if (w.length === 2) return [[(w[0]?.s ?? '').replace(/:$/, ''), w[1]?.s ?? '']];
+            // Sam odnośnik w wierszu: „Pokaż tekst uchwały https://…”.
+            const link = w[0]?.s.match(/^(.+?) (https?:\S+)$/);
+            return link ? [[link[1] as string, link[2] as string]] : [];
+          }),
+        ),
+      );
     } else
       for (const w of wiersze.slice(1))
         wynik.push(Object.fromEntries(w.map((k, i) => [pierwszy[i]?.s ?? String(i), k.s]).filter(([k, v]) => k && v)));

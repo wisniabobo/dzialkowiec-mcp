@@ -1,6 +1,14 @@
 import type { PNG } from 'pngjs';
 import { type Dzialka, doPuwg } from '../geo/dzialka.js';
-import { type Obszar, type Prostokat, type Punkt, punktWewnetrzny, ramkaObszaru, wewnatrz } from '../geo/geometria.js';
+import {
+  type Obszar,
+  odlegloscOdBrzegu,
+  type Prostokat,
+  type Punkt,
+  punktWewnetrzny,
+  ramkaObszaru,
+  wewnatrz,
+} from '../geo/geometria.js';
 import { naBialym, narysujObrys } from '../render/nakladka.js';
 import { GODZINA, sprobuj } from './http.js';
 import { atrybutyGeoserver, lista, mapa, rysowany, tabelaHtml, wfs, type Xml, xml, zapytajPunkt } from './ogc.js';
@@ -17,6 +25,8 @@ export interface AktPlanu {
   status: string;
   od?: string;
   strona?: string;
+  /** Numer albo tytuł uchwały, gdy zna go tylko serwis gminy. */
+  uchwala?: string;
 }
 
 export interface StrefaPog {
@@ -40,11 +50,27 @@ export interface PlanOgolny {
   uchwala?: string;
 }
 
-export type SciezkaPlanistyczna = 'mpzp' | 'wz-mozliwe' | 'wz-poza-ouz' | 'brak-planu-ogolnego' | 'nieustalone';
+export type SciezkaPlanistyczna =
+  'mpzp' | 'mpzp-niepewny' | 'wz-mozliwe' | 'wz-poza-ouz' | 'brak-planu-ogolnego' | 'nieustalone';
+
+export interface PlanMiejscowy {
+  /** `false` tylko wtedy, gdy rejestr, serwis gminy i rysunek zgodnie nic tu nie mają. */
+  jest: boolean | null;
+  /** Skąd wiadomo, że plan jest: akt w rejestrze, dane z serwisu gminy albo sam rysunek na działce. */
+  dowod?: 'rejestr' | 'gmina' | 'rysunek';
+  /** Czy krajowa mapa pokazuje rysunek planu, który może obejmować działkę. */
+  rysunek: boolean | null;
+  /** Działka leży tuż za granicą planu: tyle metrów od najbliższego terenu na rysunku. */
+  planObok?: number;
+  akty: AktPlanu[];
+  symbol?: string;
+  atrybuty: Record<string, string>;
+  linki: string[];
+}
 
 export interface StanPlanistyczny {
   sciezka: SciezkaPlanistyczna;
-  mpzp: { jest: boolean | null; akty: AktPlanu[]; symbol?: string; atrybuty: Record<string, string>; linki: string[] };
+  mpzp: PlanMiejscowy;
   pog: PlanOgolny | null;
   /** Projekt planu ogólnego, gdy uchwalonego jeszcze nie ma. */
   pogProjekt: PlanOgolny | null;
@@ -148,8 +174,64 @@ export function punktyKontrolne(d: Dzialka): Punkt[] {
 }
 
 const SYMBOL = /^(?=.{1,14}$)\d{0,3}[.\s-]?[A-Z][A-Za-z]{0,4}([/.\-(]?[A-Za-z0-9]{1,4}\)?){0,3}$/;
-/** Pola, które urzędy wypełniają tylko dla obowiązujących planów. */
-const POLA_PLANU = /uchwal|nazwa ?(mpzp|planu)|obowi[aą]z|dziennik|tytu[lł]/i;
+/** Pola, które urzędy wypełniają tylko tam, gdzie jest plan. */
+const POLA_PLANU = /uchwal|uchwał|nazwa ?(mpzp|planu)|obowi[aą]z|dziennik|tytu[lł]|plan_id/i;
+const POLE_SYMBOLU = /^(wr_)?(symbol|oznaczenie|ozn)([ _]?(terenu|jednostki))?$/i;
+const NIE_OBOWIAZUJE = /opracowan|projekt|przyst[aą]p|w trakcie|nieobowi|uchylon|archiwal|historycz|uniewa/i;
+/** Serwis gminy odpowiedział, ale komunikatem o błędzie: z tego nie wynika, że planu nie ma. */
+const BLAD_SERWISU =
+  /brak serwisu|server error|exception|could not find layer|can ?not be empty|not offered|invalid layer|internal error/i;
+const NIE_UCHWALA =
+  /gov\.pl\/(static\/)?zagospodarowanieprzestrzenne|inspire\.ec\.europa|opengis|\.(tiff?|jpe?g|png|gml|zip|xml)($|\?)|legend/i;
+
+export interface OdpowiedzGminy {
+  /** `plan`: są dane planu, `pusto`: serwis działa i nic tu nie ma, `blad`: nic z odpowiedzi nie wynika. */
+  stan: 'plan' | 'pusto' | 'blad';
+  pola: Record<string, string>;
+  symbol?: string;
+  linki: string[];
+  akt?: AktPlanu;
+}
+
+/** Każda gmina nazywa pola po swojemu; tu sprowadzamy je do symbolu, tytułu, uchwały i odnośników. */
+export function odpowiedzGminy(html: string): OdpowiedzGminy {
+  if (BLAD_SERWISU.test(html)) return { stan: 'blad', pola: {}, linki: [] };
+  const pola: Record<string, string> = {};
+  for (const w of tabelaHtml(html)) {
+    const wpisy = Object.entries(w).filter(([k, v]) => k && v && !/^(null|brak|-|n;)$/i.test(v));
+    if (wpisy.some(([k, v]) => /^(status|state|etap)/i.test(k) && NIE_OBOWIAZUJE.test(v))) continue;
+    for (const [k, v] of wpisy) if (!(k in pola)) pola[k] = v;
+  }
+  const wpisy = Object.entries(pola);
+  const pole = (r: RegExp) => wpisy.find(([k]) => r.test(k.trim()))?.[1];
+  // „WR_SYMBOL: BD” bywa skrótem nieba, a pełny symbol stoi w „OZNACZENIE_TERENU”, więc wygrywa nazwa z „terenu”.
+  const symbol = wpisy
+    .filter(([k, v]) => POLE_SYMBOLU.test(k.trim()) && SYMBOL.test(v.trim()) && !/^bd$/i.test(v.trim()))
+    .sort((a, b) => Number(/terenu/i.test(b[0])) - Number(/terenu/i.test(a[0])))[0]?.[1];
+  const linki = wpisy
+    .filter(([k]) => !/rysun|raster|legend|mapa|załącznik graf/i.test(k))
+    .flatMap(([k, v]) => (v.match(/https?:\/\/[^\s"<>\]]+/g) ?? []).map((url) => ({ k: `${k} ${v}`, url })))
+    .filter((l) => !NIE_UCHWALA.test(l.url))
+    .sort((a, b) => Number(/uchwa[lł]|tekst/i.test(b.k)) - Number(/uchwa[lł]|tekst/i.test(a.k)));
+  const jest = !!symbol || wpisy.some(([k, v]) => POLA_PLANU.test(k) && v.length > 3);
+  const uchwala = pole(/^(dokumentuchwalajacy|numer_uchwaly|nr[ _]uchwa[lł]y|uchwa[lł]a)$/i);
+  return {
+    stan: jest ? 'plan' : 'pusto',
+    pola,
+    symbol: symbol?.trim(),
+    linki: [...new Set(linki.map((l) => l.url))],
+    akt: jest
+      ? {
+          id: pole(/^gml_?id$/i) ?? '',
+          tytul: pole(/^(tytulalternatywny|tytu[lł]|nazwa([ _]?(planu|mpzp))?|name)$/i) ?? '',
+          obowiazuje: true,
+          status: 'według serwisu gminy',
+          od: pole(/^(obowi[aą]zuje[ _]?od|data[ _]?wejscia)$/i),
+          uchwala: uchwala && !/^https?:/.test(uchwala) ? uchwala : undefined,
+        }
+      : undefined,
+  };
+}
 
 export async function stanPlanistyczny(d: Dzialka): Promise<StanPlanistyczny> {
   const punkty = punktyKontrolne(d);
@@ -157,7 +239,7 @@ export async function stanPlanistyczny(d: Dzialka): Promise<StanPlanistyczny> {
   const mpzpWarstwy = 'APP.MPZP.PrawnieWiazacyLubRealizowany,APP.MPZP.WTrakciePrzyjmowania,APP.MPZP.WOpracowaniu';
   const r = { zrodlo: 'Rejestr Urbanistyczny', waznosc: 6 * GODZINA, limitCzasu: 9000, proby: 1 };
   const g = { zrodlo: 'Integracja planów (GUGiK)', waznosc: 6 * GODZINA, limitCzasu: 9000, proby: 1 };
-  const [mpzp, pog, projekt, pokrycie, atrybuty, pogG, projektG] = await Promise.all([
+  const [mpzp, pog, projekt, rysunek, atrybuty, pogG, projektG] = await Promise.all([
     sprobuj(Promise.all(punkty.map((p) => zapytajPunkt(`${REJESTR}/wms-mpzp/wms`, mpzpWarstwy, p, 'text/plain', r)))),
     sprobuj(
       Promise.all(
@@ -175,7 +257,7 @@ export async function stanPlanistyczny(d: Dzialka): Promise<StanPlanistyczny> {
         r,
       ),
     ),
-    sprobuj(pokryciePlanem(d)),
+    sprobuj(rysunekPlanu(d)),
     sprobuj(zapytajPunkt(KIMPZP, 'plany', srodek, 'text/html', g)),
     sprobuj(
       zapytajPunkt(
@@ -211,20 +293,33 @@ export async function stanPlanistyczny(d: Dzialka): Promise<StanPlanistyczny> {
           strona: p['Link do Rejestru Urbanistycznego'],
         });
     }
-  const obowiazujace = [...akty.values()].filter((a) => a.obowiazuje);
+  const gmina: OdpowiedzGminy = atrybuty.ok
+    ? odpowiedzGminy(atrybuty.dane)
+    : { stan: 'blad', pola: {}, linki: [], symbol: undefined };
+  const wRejestrze = [...akty.values()].some((a) => a.obowiazuje);
+  if (!wRejestrze && gmina.akt) akty.set(gmina.akt.id || 'gmina', gmina.akt);
 
-  const pola: Record<string, string> = {};
-  if (atrybuty.ok && !/brak (serwisu|wyniku)|server error/i.test(atrybuty.dane))
-    for (const t of tabelaHtml(atrybuty.dane)) for (const [k, v] of Object.entries(t)) if (!(k in pola)) pola[k] = v;
-  const symbol = Object.entries(pola).find(
-    ([k, v]) => /^(oznaczenie|symbol|ozn|oznaczenie terenu|symbol terenu)$/i.test(k.trim()) && SYMBOL.test(v.trim()),
-  )?.[1];
-  const linki = [...new Set(Object.values(pola).flatMap((v) => v.match(/https?:\/\/[^\s"<>]+/g) ?? []))];
-
-  const wPlanie = pokrycie.ok ? pokrycie.dane > 0.5 : null;
-  // Część gmin (np. Kraków) ma plan w atrybutach, ale nie w krajowej mapie pokrycia.
-  const zAtrybutow = !!symbol && Object.entries(pola).some(([k, v]) => POLA_PLANU.test(k) && v.length > 3);
-  const jest = obowiazujace.length > 0 || wPlanie === true || zAtrybutow ? true : pokrycie.ok && mpzp.ok ? false : null;
+  // Trzy niezależne dowody. Rejestr jest niepełny, a serwisy gmin odpowiadają „brak wyniku” także tam, gdzie na
+  // działce leży rysunek planu, więc „nie ma planu” wolno napisać dopiero, gdy milczą wszystkie trzy.
+  const naDzialce = rysunek.ok ? (rysunek.dane?.wDzialce ?? 0) : null;
+  const dowod = wRejestrze
+    ? 'rejestr'
+    : gmina.stan === 'plan'
+      ? 'gmina'
+      : naDzialce !== null && naDzialce >= 0.5
+        ? 'rysunek'
+        : undefined;
+  // Rysunek jest obok, a na działce pusto. Jeśli serwis gminy zna plan tam, gdzie coś narysowano, to jego „brak
+  // wyniku” na działce jest wiarygodny: plan kończy się przed nią.
+  const obok = rysunek.ok && (naDzialce ?? 1) < 0.002 ? rysunek.dane?.obok : undefined;
+  const pozaPlanem =
+    !dowod && gmina.stan === 'pusto' && obok
+      ? await sprobuj(zapytajPunkt(KIMPZP, 'plany', obok.punkt, 'text/html', g)).then(
+          (x) => x.ok && odpowiedzGminy(x.dane).stan === 'plan',
+        )
+      : false;
+  const slad = rysunek.ok ? !!rysunek.dane && !pozaPlanem : null;
+  const jest = dowod ? true : mpzp.ok && gmina.stan === 'pusto' && slad === false ? false : null;
 
   let uchwalony = pog.ok ? planOgolny(pog.dane.flatMap(atrybutyGeoserver)) : null;
   const zGugik = pogG.ok ? planOgolnyGugik(pogG.dane) : null;
@@ -238,31 +333,33 @@ export async function stanPlanistyczny(d: Dzialka): Promise<StanPlanistyczny> {
   const pogZnany = pog.ok || pogG.ok;
   const sciezka: SciezkaPlanistyczna = jest
     ? 'mpzp'
-    : jest === null || !pogZnany
-      ? 'nieustalone'
-      : uchwalony
-        ? uchwalony.ouz
-          ? 'wz-mozliwe'
-          : 'wz-poza-ouz'
-        : 'brak-planu-ogolnego';
+    : slad
+      ? 'mpzp-niepewny'
+      : jest === null || !pogZnany
+        ? 'nieustalone'
+        : uchwalony
+          ? uchwalony.ouz
+            ? 'wz-mozliwe'
+            : 'wz-poza-ouz'
+          : 'brak-planu-ogolnego';
   return {
     sciezka,
-    mpzp: { jest, akty: [...akty.values()], symbol, atrybuty: pola, linki },
+    mpzp: {
+      jest,
+      dowod,
+      rysunek: slad,
+      planObok: pozaPlanem ? Math.round(obok?.odleglosc ?? 0) : undefined,
+      akty: [...akty.values()],
+      symbol: gmina.symbol,
+      atrybuty: gmina.pola,
+      linki: gmina.linki,
+    },
     pog: uchwalony,
     pogProjekt,
-    bledy: [mpzp, pog, pokrycie].flatMap((x) => (x.ok ? [] : [x.blad])),
+    bledy: [mpzp, pog, rysunek].flatMap((x) => (x.ok ? [] : [x.blad])),
   };
 }
 
-const ramkaPuwg = (d: Dzialka, m: number): Prostokat => {
-  const b = ramkaObszaru(d.obrys);
-  return {
-    minX: b.minX + d.poczatek.x - m,
-    minY: b.minY + d.poczatek.y - m,
-    maxX: b.maxX + d.poczatek.x + m,
-    maxY: b.maxY + d.poczatek.y + m,
-  };
-};
 const obrysPuwg = (d: Dzialka): Obszar => d.obrys.map((r) => r.map((p) => doPuwg(d, p)));
 
 /** Udział pikseli spełniających warunek w granicach działki. */
@@ -282,20 +379,12 @@ export function udzialWDzialce(png: PNG, r: Prostokat, obrys: Obszar, warunek: (
   return w ? tak / w : 0;
 }
 
-/** Jaka część działki leży w granicach obowiązujących planów według mapy pokrycia GUGiK. */
-async function pokryciePlanem(d: Dzialka): Promise<number> {
-  const r = ramkaPuwg(d, 5);
-  const png = await mapa(KIMPZP, 'plany', r, 120, 120, {
-    zrodlo: 'Mapa pokrycia planami (GUGiK)',
-    waznosc: 6 * GODZINA,
-  });
-  return udzialWDzialce(png, r, obrysPuwg(d), (i) => rysowany(png, i));
-}
-
 export interface RysunekPlanu {
   png: PNG;
   /** Udział działki, na którym rysunek cokolwiek pokazuje. */
-  czytelnosc: number;
+  wDzialce: number;
+  /** Najbliższe miejsce poza działką, w którym coś narysowano (PUWG 1992), i odległość od granicy działki [m]. */
+  obok?: { punkt: Punkt; odleglosc: number };
 }
 
 /** Wycinek rysunku planu z obrysem działki. Model odczytuje z niego symbol, gdy urząd nie podaje atrybutów. */
@@ -319,23 +408,31 @@ export async function rysunekPlanu(d: Dzialka, rozmiar = 640): Promise<RysunekPl
     },
   );
   const png = naBialym(surowy);
-  const czytelnosc = udzialWDzialce(png, r, obrysPuwg(d), (i) => rysowany(png, i));
-  const wokol = udzialWDzialce(
-    png,
-    r,
-    [
-      [
-        { x: r.minX, y: r.minY },
-        { x: r.maxX, y: r.minY },
-        { x: r.maxX, y: r.maxY },
-        { x: r.minX, y: r.maxY },
-      ],
-    ],
-    (i) => rysowany(png, i),
-  );
-  if (czytelnosc < 0.005 && wokol < 0.01) return null;
-  narysujObrys(png, obrysPuwg(d), r);
-  return { png, czytelnosc: Math.max(czytelnosc, wokol) };
+  const wDzialce = udzialWDzialce(png, r, obrysPuwg(d), (i) => rysowany(png, i));
+  // Część miast rysuje same cienkie linie i symbole, więc liczą się pojedyncze piksele, a nie zajęta powierzchnia.
+  let narysowane = 0;
+  let obok: RysunekPlanu['obok'];
+  const obrys = obrysPuwg(d);
+  const srodek = doPuwg(d, punktWewnetrzny(d.obrys));
+  for (let i = 0; i < png.width * png.height; i++) {
+    if (!rysowany(png, i)) continue;
+    narysowane++;
+    if (narysowane % 5) continue;
+    const p = {
+      x: r.minX + (((i % png.width) + 0.5) / png.width) * (r.maxX - r.minX),
+      y: r.maxY - ((Math.floor(i / png.width) + 0.5) / png.height) * (r.maxY - r.minY),
+    };
+    if (wewnatrz(p, obrys)) continue;
+    const o = odlegloscOdBrzegu(p, obrys);
+    if (o > 3 && o < (obok?.odleglosc ?? Infinity)) {
+      // Kilka metrów za linią: na samej granicy terenów serwis gminy mógłby trafić w pustkę.
+      const k = 4 / Math.max(1, Math.hypot(p.x - srodek.x, p.y - srodek.y));
+      obok = { odleglosc: o, punkt: { x: p.x + (p.x - srodek.x) * k, y: p.y + (p.y - srodek.y) * k } };
+    }
+  }
+  if (narysowane < rozmiar / 8) return null;
+  narysujObrys(png, obrys, r);
+  return { png, wDzialce, obok };
 }
 
 /** Od aktu w rejestrze do adresów uchwały: dokument uchwalający i zmieniające. */

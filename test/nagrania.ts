@@ -6,6 +6,7 @@ import { afterAll, beforeAll } from 'vitest';
 /**
  * Odtwarza prawdziwe odpowiedzi usług z pliku, więc test całego serwera nie potrzebuje sieci.
  * Nowe nagranie: NAGRAJ=1 npx vitest run --project unit test/serwer.test.ts
+ * Same brakujące odpowiedzi: NAGRAJ=dopisz, z tym samym poleceniem.
  */
 interface Nagranie {
   status: number;
@@ -28,7 +29,7 @@ export function uzyjNagran(nazwa: string): void {
   const nagrywaj = !!process.env.NAGRAJ;
   const prawdziwy = globalThis.fetch;
   const zbior: Record<string, Nagranie> =
-    !nagrywaj && existsSync(plik) ? JSON.parse(gunzipSync(readFileSync(plik)).toString('utf8')) : {};
+    process.env.NAGRAJ !== '1' && existsSync(plik) ? JSON.parse(gunzipSync(readFileSync(plik)).toString('utf8')) : {};
   const klucz = (url: string, body: unknown) =>
     createHash('sha1')
       .update(`${url}\n${body ?? ''}`)

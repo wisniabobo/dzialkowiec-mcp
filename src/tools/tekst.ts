@@ -1,6 +1,7 @@
 import type { Analiza, Teren } from '../analiza.js';
 import type { ProjektZDxf } from '../cad/projekt.js';
 import { KONFIG } from '../config.js';
+import type { OdczytanyLimit, OdczytLimitow } from '../data/limity.js';
 import type { PlanOgolny, StanPlanistyczny, StrefaPog } from '../data/plany.js';
 import type { Transakcja } from '../data/transakcje.js';
 import { POZA_ZASIEGIEM, type Zagrozenie } from '../data/zagrozenia.js';
@@ -90,39 +91,114 @@ const strefaTekst = (s: StrefaPog): string => {
 };
 const ogolny = (p: PlanOgolny) => p.strefy.map(strefaTekst).join('; ') || 'strefa nieustalona';
 
+const BRAK_PLANU =
+  'Plan miejscowy: nie ma go w Rejestrze Urbanistycznym, w serwisie gminy ani na krajowej mapie planów. Rejestry bywają niepełne, więc przed zakupem potwierdź to w gminie.';
+
+/** Polecenie dla czatu, gdy program sam nie zna symbolu: rysunek trzeba odczytać wzrokiem, a wątpliwość nazwać. */
+export const ODCZYTAJ_RYSUNEK =
+  'Poniżej rysunek planu, działka w czerwonym obrysie, północ u góry. Odczytaj z niego: czy plan obejmuje działkę, symbol terenu (jeśli przez działkę biegnie granica, oba symbole i udział każdego), linie zabudowy i strefy. Nie widać wyraźnie? Napisz to wprost i skieruj po wypis i wyrys do gminy. Nie zgaduj i nie pisz, że planu nie ma.';
+
+/** Tereny, na których plan na ogół nie pozwala stawiać budynków. Od tego zależy, czy w ogóle warto liczyć PUM. */
+const NIEBUDOWLANE: [RegExp, string][] = [
+  [/^KDW/, 'droga wewnętrzna'],
+  [/^(KD|KX|KP|KS|KR|KK|TK)/, 'droga, ciąg pieszy, parking albo kolej'],
+  [/^ZL/, 'las'],
+  [/^ZC/, 'cmentarz'],
+  [/^ZD/, 'ogrody działkowe'],
+  [/^(ZP|ZN|ZE|ZI|ZW|Z$)/, 'zieleń'],
+  [/^WS/, 'wody'],
+  [/^R(N|Z)?$/, 'rola albo łąka'],
+];
+export function ostrzezenieTerenu(symbol: string | undefined): string | false {
+  const s = (symbol ?? '').replace(/[^A-Za-z]/g, '').toUpperCase();
+  const t = NIEBUDOWLANE.find(([r]) => r.test(s));
+  return (
+    !!t &&
+    `UWAGA: symbol ${symbol} oznacza zwykle: ${t[1]}. Na takim terenie plan na ogół nie pozwala postawić budynku, więc najpierw sprawdź uchwałę, a dopiero potem licz PUM.`
+  );
+}
+
+const LIMITY: Record<OdczytanyLimit['pole'], (v: number) => string> = {
+  intensywnosc: (v) => `intensywność do ${pl(v, 3)}`,
+  zabudowa: (v) => `zabudowa do ${pl(v * 100, 1)}%`,
+  zabudowaM2: (v) => `powierzchnia zabudowy do ${pl(v)} m²`,
+  zielen: (v) => `zieleń od ${pl(v * 100, 1)}%`,
+  wysokosc: (v) => `wysokość do ${pl(v, 1)} m`,
+  kondygnacje: (v) => `do ${pl(v)} kondygnacji`,
+  parking: (v) => `parking ${pl(v, 2)}`,
+  minDzialka: (v) => `działka od ${pl(v)} m²`,
+};
+const limitSlowem = (l: OdczytanyLimit): string =>
+  `${LIMITY[l.pole](l.wartosc)}${l.inne ? ` (w tekście są też: ${l.inne.map((v) => LIMITY[l.pole](v)).join(', ')})` : ''}`;
+
+/** Odczyt programu do porównania z tekstem. Ostatnie słowo ma uchwała, więc czat dostaje polecenie sprawdzenia. */
+export function opisOdczytu(o: OdczytLimitow, symbol: string): string | false {
+  if (!o.limity.length) return false;
+  return linie(
+    `Program odczytał dla ${symbol}: ${o.limity.map(limitSlowem).join('; ')}. Porównaj każdą liczbę z tekstem niżej; przy różnicy rację ma uchwała.`,
+    o.wStrefie.length > 0 &&
+      `Tylko w strefie z rysunku planu: ${o.wStrefie.map(limitSlowem).join('; ')}. Sprawdź na rysunku, czy działka w niej leży.`,
+  );
+}
+
+/** Co zrobić, gdy gmina nie podaje adresu uchwały: czat może jej poszukać, a jak nie, prosi o plik. */
+export function gdzieUchwala(p: StanPlanistyczny, t: Teren): string {
+  const akt = p.mpzp.akty.find((a) => a.obowiazuje);
+  const co = akt?.uchwala || akt?.tytul || `miejscowy plan zagospodarowania, obręb ${t.ewid[0]?.obreb ?? ''}`;
+  return `Linku do uchwały nie ma. Poszukaj jej w internecie (BIP albo dziennik urzędowy województwa; gmina ${t.ewid[0]?.gmina ?? ''}, „${co.slice(0, 140)}”) i podaj adres do czytaj_uchwale. Nie znajdziesz? Poproś o wgranie pliku uchwały albo wypisu z planu do rozmowy i odczytaj limity z niego.`;
+}
+
 /** Co dziś wolno na działce i jaka jest droga do pozwolenia. */
 export function opisPlanu(p: StanPlanistyczny): string {
   const obow = p.mpzp.akty.filter((a) => a.obowiazuje);
   const wToku = p.mpzp.akty.filter((a) => !a.obowiazuje);
   const wiersze: (string | false)[] = [];
   switch (p.sciezka) {
-    case 'mpzp':
+    case 'mpzp': {
+      const akty = obow
+        .filter((a) => a.tytul || a.uchwala)
+        .map((a) => ` „${a.tytul || a.uchwala}”${a.od ? ` (od ${a.od})` : ''}`)
+        .join(';');
       wiersze.push(
-        `Plan miejscowy: obowiązuje.${obow.map((a) => ` „${a.tytul}” (od ${a.od ?? '?'})`).join(';')}${p.mpzp.symbol ? ` Teren ${p.mpzp.symbol}.` : ' Symbol terenu odczytaj z rysunku (sprawdz_plan).'}`,
+        p.mpzp.dowod === 'rysunek'
+          ? 'Plan miejscowy: jest. Na działce leży rysunek planu, ale gmina nie podała do krajowych usług jego tytułu ani uchwały. Potwierdź w gminie, który plan obowiązuje.'
+          : `Plan miejscowy: obowiązuje${p.mpzp.dowod === 'gmina' ? ' (według serwisu gminy)' : ''}.${akty}`,
+        p.mpzp.symbol ? `Teren ${p.mpzp.symbol}.` : 'Symbolu terenu urząd nie podaje.',
         'Droga: pozwolenie na budowę zgodne z planem, bez decyzji WZ.',
+      );
+      break;
+    }
+    case 'mpzp-niepewny':
+      wiersze.push(
+        'Plan miejscowy: do ustalenia z rysunku. Krajowa mapa pokazuje rysunek planu na działce albo tuż przy niej, ale gmina nie podaje opisu.',
+        'Droga: jeśli rysunek obejmuje działkę, obowiązuje plan i pozwolenie dostaniesz bez WZ. Jeśli nie, potrzebna będzie decyzja WZ.',
       );
       break;
     case 'wz-mozliwe':
       wiersze.push(
-        'Plan miejscowy: brak. Plan ogólny obowiązuje, a działka leży w obszarze uzupełnienia zabudowy.',
+        `${BRAK_PLANU} Plan ogólny obowiązuje, a działka leży w obszarze uzupełnienia zabudowy.`,
         `Droga: decyzja o warunkach zabudowy (urząd ma 90 dni, ważna 5 lat), potem pozwolenie na budowę. ${WZ_PRAWO}`,
       );
       break;
     case 'wz-poza-ouz':
       wiersze.push(
-        `Plan miejscowy: brak. Plan ogólny obowiązuje, ale działka leży POZA obszarem uzupełnienia zabudowy, więc na nowy budynek nie dostaniesz WZ (${przepis('UPZP', 'art. 61 ust. 1 pkt 1a')}).`,
+        `${BRAK_PLANU} Plan ogólny obowiązuje, ale działka leży POZA obszarem uzupełnienia zabudowy, więc na nowy budynek nie dostaniesz WZ (${przepis('UPZP', 'art. 61 ust. 1 pkt 1a')}).`,
         'Droga: tylko plan miejscowy albo zintegrowany plan inwestycyjny (ZPI) za zgodą rady gminy.',
       );
       break;
     case 'brak-planu-ogolnego':
       wiersze.push(
-        `Plan miejscowy: brak. Uchwalonego planu ogólnego też nie ma w rejestrach. Wniosek o WZ złożony od 1 września 2026 r. nie da decyzji, dopóki plan ogólny nie wejdzie w życie (${przepis('UPZP_2023', 'art. 59 ust. 3')}).`,
-        'Droga: zapytaj sprzedającego o ważną decyzję WZ (starsza działa nadal) i urząd gminy o termin planu ogólnego. Bez ważnej WZ albo planu nowej budowy dziś tu nie rozpoczniesz.',
+        `${BRAK_PLANU} Uchwalonego planu ogólnego też nie ma w rejestrach. Wniosek o WZ złożony od 1 września 2026 r. nie da decyzji, dopóki plan ogólny nie wejdzie w życie (${przepis('UPZP_2023', 'art. 59 ust. 3')}).`,
+        'Droga: zapytaj sprzedającego o ważną decyzję WZ (starsza działa nadal) i urząd gminy o termin planu ogólnego. Bez planu miejscowego i bez ważnej WZ nowej budowy dziś tu nie rozpoczniesz.',
       );
       break;
     default:
-      wiersze.push('Plan miejscowy: nie udało się ustalić, bo rejestry nie odpowiedziały. Sprawdź w urzędzie gminy.');
+      wiersze.push(
+        'Plan miejscowy: nieustalony, bo serwis gminy albo rejestr zwrócił błąd. To nie znaczy, że planu nie ma. Poproś w gminie o wypis z planu albo zaświadczenie, że działka nie jest nim objęta.',
+      );
   }
+  if (p.mpzp.planObok !== undefined)
+    wiersze.push(`Najbliższy plan miejscowy zaczyna się ok. ${pl(p.mpzp.planObok)} m od działki i jej nie obejmuje.`);
   if (p.pog)
     wiersze.push(
       `Plan ogólny${p.pog.od ? ` (od ${p.pog.od})` : ''}: ${ogolny(p.pog)}${p.pog.srodmiejska ? '; zabudowa śródmiejska' : ''}`,

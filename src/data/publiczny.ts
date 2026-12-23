@@ -1,6 +1,7 @@
 import { lookup } from 'node:dns/promises';
 import { isIP } from 'node:net';
 import { KONFIG } from '../config.js';
+import { brakujaceOgniwa, pobierzZOgniwami } from './certyfikaty.js';
 import { BladZrodla } from './http.js';
 
 /**
@@ -58,24 +59,54 @@ export async function sprawdzAdres(url: string, zrodlo = 'Uchwała'): Promise<UR
   return u;
 }
 
-const MAKS = 40 * 1024 * 1024;
+/** Uchwała z rysunkiem potrafi mieć 50 MB. Publiczny serwer ma niższy limit z konfiguracji. */
+const MAKS = KONFIG.maksPlikMb * 1024 * 1024;
+
+/** Częste kłopoty stron urzędowych, nazwane po ludzku. Certyfikatów nie omijamy: treść uchwały musi być pewna. */
+const POWODY: Record<string, string> = {
+  CERT_HAS_EXPIRED: 'certyfikat tej strony wygasł',
+  UNABLE_TO_VERIFY_LEAF_SIGNATURE: 'strona ma źle ustawiony certyfikat',
+  DEPTH_ZERO_SELF_SIGNED_CERT: 'strona ma źle ustawiony certyfikat',
+  SELF_SIGNED_CERT_IN_CHAIN: 'strona ma źle ustawiony certyfikat',
+  ERR_TLS_CERT_ALTNAME_INVALID: 'certyfikat tej strony jest wystawiony na inny adres',
+};
+const powod = (e: Error): string => {
+  if (e.name === 'TimeoutError') return 'serwer nie odpowiedział na czas';
+  return POWODY[(e.cause as { code?: string } | undefined)?.code ?? ''] ?? 'nie udało się połączyć z serwerem';
+};
 
 export async function pobierzPubliczny(
   url: string,
   zrodlo = 'Uchwała',
 ): Promise<{ dane: Buffer; typ: string; url: string }> {
+  const headers = { 'user-agent': KONFIG.userAgent, accept: 'application/pdf,text/html;q=0.9,*/*;q=0.5' };
+  // Osobny limit na odpowiedź serwera i na pobranie treści: skany uchwał miewają po 15 MB i idą wolno.
+  const zapytaj = async (u: URL, limit: number): Promise<Response> => {
+    const przerwij = new AbortController();
+    const naOdpowiedz = setTimeout(() => przerwij.abort(new DOMException('', 'TimeoutError')), limit);
+    const signal = AbortSignal.any([przerwij.signal, AbortSignal.timeout(180_000)]);
+    try {
+      return await fetch(u, { redirect: 'manual', headers, signal }).catch(async (e: Error) => {
+        if ((e.cause as { code?: string } | undefined)?.code !== 'UNABLE_TO_VERIFY_LEAF_SIGNATURE') throw e;
+        const ogniwa = await brakujaceOgniwa(u.hostname, (a) => sprawdzAdres(a, zrodlo));
+        if (!ogniwa?.length) throw e;
+        return pobierzZOgniwami(u, ogniwa, headers, signal);
+      });
+    } finally {
+      clearTimeout(naOdpowiedz);
+    }
+  };
   let adres = await sprawdzAdres(url, zrodlo);
   for (let i = 0; i < 6; i++) {
-    const r = await fetch(adres, {
-      redirect: 'manual',
-      headers: { 'user-agent': KONFIG.userAgent, accept: 'application/pdf,text/html;q=0.9,*/*;q=0.5' },
-      signal: AbortSignal.timeout(30_000),
-    }).catch((e: Error) => {
-      throw new BladZrodla(
-        zrodlo,
-        e.name === 'TimeoutError' ? 'serwer nie odpowiedział w 30 s' : 'nie udało się połączyć z serwerem',
-      );
-    });
+    // Linki w rejestrach są stare: część dzienników urzędowych nie odpowiada już na http, a po https działa.
+    const pewny = adres.protocol === 'http:' && !adres.port ? new URL(adres.href.replace(/^http:/, 'https:')) : null;
+    const szyfrowana = pewny ? await zapytaj(pewny, 8000).catch(() => null) : null;
+    if (szyfrowana && !szyfrowana.ok) await szyfrowana.body?.cancel();
+    const r = szyfrowana?.ok
+      ? szyfrowana
+      : await zapytaj(adres, 30_000).catch((e: Error) => {
+          throw new BladZrodla(zrodlo, powod(e));
+        });
     const dokad = r.headers.get('location');
     if (r.status >= 300 && r.status < 400 && dokad) {
       await r.body?.cancel();
@@ -87,10 +118,14 @@ export async function pobierzPubliczny(
     if (!r.ok) throw new BladZrodla(zrodlo, `serwer odpowiedział kodem ${r.status}`, r.status);
     const czesci: Uint8Array[] = [];
     let razem = 0;
-    for await (const c of r.body ?? []) {
-      razem += c.length;
-      if (razem > MAKS) throw new BladZrodla(zrodlo, 'plik ma ponad 40 MB', 413);
-      czesci.push(c);
+    try {
+      for await (const c of r.body ?? []) {
+        razem += c.length;
+        if (razem > MAKS) throw new BladZrodla(zrodlo, `plik ma ponad ${KONFIG.maksPlikMb} MB`, 413);
+        czesci.push(c);
+      }
+    } catch (e) {
+      throw e instanceof BladZrodla ? e : new BladZrodla(zrodlo, powod(e as Error));
     }
     return { dane: Buffer.concat(czesci), typ: r.headers.get('content-type') ?? '', url: adres.href };
   }

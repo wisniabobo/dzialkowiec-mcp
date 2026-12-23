@@ -5,13 +5,16 @@ import { znajdzAdres } from './data/adresy.js';
 import { budynkiZEwidencji } from './data/budynki.js';
 import { type Ewidencja, ewidencjaWPunkcie } from './data/egib.js';
 import { BladZrodla, sprobuj } from './data/http.js';
+import { limityZTekstu, type OdczytanyLimit, type OdczytLimitow } from './data/limity.js';
 import { type OtoczenieOsm, pobierzOtoczenie } from './data/osm.js';
-import { type StanPlanistyczny, stanPlanistyczny } from './data/plany.js';
+import { type StanPlanistyczny, stanPlanistyczny, uchwalyPlanu } from './data/plany.js';
 import { rozpoznajSasiedztwo, type Sasiad } from './data/sasiedztwo.js';
+import { znajdzZapisy } from './data/uchwala.js';
 import { type DzialkaEwid, dzialkaWPunkcie, dzialkiPoId, dzialkiPoNazwie, podzialyDzialki } from './data/uldk.js';
 import { rozbijObreb, rozwinWybor, skrocDzialki, type Wybor } from './data/wybor.js';
 import { type Kategoria, sprawdzZagrozenia, type Zagrozenie } from './data/zagrozenia.js';
 import { ocenProjekt, policzChlonnosc, type ZapytanieChlonnosci } from './engine/chlonnosc.js';
+import { RODZAJE } from './engine/rodzaje.js';
 import type { Chlonnosc, Ustalenia, Zabudowa, Zalozenia } from './engine/typy.js';
 import { mieszkaniaWPowiecie } from './engine/wzorce.js';
 import { type Dzialka, doPuwg, dzialkaZObrysow, type Ksztalt, kompleksy, ksztalt, zPuwg } from './geo/dzialka.js';
@@ -439,6 +442,75 @@ function budynekNaKilkuDzialkach(t: Teren, c: Chlonnosc): string | undefined {
       return `Budynek stoi na ${pod.length} działkach naraz (${skrocDzialki(pod.map((e) => e.id))}). To dozwolone, gdy tworzą jedną działkę budowlaną. Jeśli mają osobne księgi wieczyste, przed wnioskiem o pozwolenie połącz je w jedną nieruchomość (${przepis('KW', 'art. 21')}), inaczej od granicy między nimi trzeba zachować odległości jak od sąsiada.`;
   }
   return undefined;
+}
+
+export interface ZrodloUchwaly {
+  tytul: string;
+  url: string;
+}
+
+/** Odnośniki do uchwał: najpierw dokumenty z rejestru, potem to, co podaje serwis gminy. */
+export async function uchwaly(p: StanPlanistyczny): Promise<ZrodloUchwaly[]> {
+  const akty = p.mpzp.akty.filter((a) => a.obowiazuje && a.id).slice(0, 3);
+  const dokumenty = await Promise.all(akty.map((a) => sprobuj(uchwalyPlanu(a.id))));
+  const lista = [
+    ...dokumenty.flatMap((d) =>
+      d.ok ? d.dane.map((x) => ({ tytul: x.tytul.slice(0, 140), url: x.linki[0] as string })) : [],
+    ),
+    ...p.mpzp.linki.slice(0, 3).map((url) => ({ tytul: 'Serwis gminy', url })),
+  ];
+  return lista.filter((x, i) => lista.findIndex((y) => y.url === x.url) === i);
+}
+
+/** Rodzaj zabudowy, od którego warto zacząć przy danym symbolu. Bez wartości, gdy symbol o tym nie mówi. */
+export function zabudowaZSymbolu(symbol = ''): Zabudowa | undefined {
+  const s = symbol.replace(/[^A-Za-z/,-]/g, '').toUpperCase();
+  if (/MW/.test(s)) return 'wielorodzinna';
+  if (/MNS/.test(s)) return 'szeregowa';
+  if (/MN|MR|RM|^M(?![UW])/.test(s)) return 'jednorodzinna';
+  if (/UC|UH/.test(s)) return 'handlowa';
+  if (/^U|MU/.test(s)) return /MU/.test(s) ? undefined : 'biurowa';
+  return /^P/.test(s) ? 'magazynowa' : undefined;
+}
+
+/** Odczytane limity w postaci, której potrzebuje silnik. Limit w metrach kwadratowych przeliczamy na udział działki. */
+export function ustaleniaZLimitow(l: OdczytanyLimit[], z: Zabudowa, powierzchnia: number): Ustalenia {
+  const v = Object.fromEntries(l.map((x) => [x.pole, x.wartosc])) as Partial<Record<OdczytanyLimit['pole'], number>>;
+  const zMetrow = v.zabudowaM2 && powierzchnia > 0 ? Math.min(1, v.zabudowaM2 / powierzchnia) : undefined;
+  const zabudowa =
+    zMetrow !== undefined && v.zabudowa !== undefined ? Math.min(zMetrow, v.zabudowa) : (v.zabudowa ?? zMetrow);
+  const u: Ustalenia = {
+    intensywnosc: v.intensywnosc,
+    zabudowa,
+    zielen: v.zielen,
+    wysokosc: v.wysokosc,
+    kondygnacje: v.kondygnacje,
+    minDzialka: v.minDzialka,
+    ...(RODZAJE[z].mieszkalny ? { miejscNaMieszkanie: v.parking } : { miejscNa100m2: v.parking }),
+  };
+  return Object.fromEntries(Object.entries(u).filter(([, x]) => x !== undefined));
+}
+
+export interface LimityPlanu extends OdczytLimitow {
+  url: string;
+  symbol: string;
+}
+
+/** Limity z uchwały dla symbolu, który podaje urząd albo użytkownik. Null, gdy brakuje symbolu, linku albo zapisów. */
+export async function limityZUchwaly(
+  p: StanPlanistyczny,
+  zabudowa: Zabudowa,
+  symbol: string | undefined = p.mpzp.symbol,
+): Promise<LimityPlanu | null> {
+  if (!symbol) return null;
+  for (const { url } of (await uchwaly(p)).slice(0, 2)) {
+    const r = await sprobuj(znajdzZapisy(url, symbol));
+    // Projekt nie obowiązuje, więc nie bierzemy z niego ani jednej liczby.
+    if (!r.ok || !r.dane.w.znaleziono || r.dane.u.projekt) continue;
+    const o = limityZTekstu(r.dane.w, zabudowa, symbol);
+    if (o.limity.some((l) => l.pole !== 'parking')) return { ...o, url: r.dane.u.url, symbol };
+  }
+  return null;
 }
 
 /** Limity ze strefy planu ogólnego: przydatne, gdy nie ma planu miejscowego ani decyzji WZ. */
