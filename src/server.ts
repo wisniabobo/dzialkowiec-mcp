@@ -1,0 +1,497 @@
+import { McpServer } from '@modelcontextprotocol/server';
+import { PNG } from 'pngjs';
+import { z } from 'zod';
+import * as A from './analiza.js';
+import { BladZrodla, sprobuj } from './data/http.js';
+import { rysunekPlanu, uchwalyPlanu } from './data/plany.js';
+import { pobierzTransakcje } from './data/transakcje.js';
+import { type Uchwala, wczytajUchwale, wyciagZUchwaly } from './data/uchwala.js';
+import { KATEGORIE, type Kategoria } from './data/zagrozenia.js';
+import type { Ustalenia, Zabudowa } from './engine/typy.js';
+import { dxf } from './export/dxf.js';
+import { glb } from './export/glb.js';
+import { ifc } from './export/ifc.js';
+import { csv, geojson } from './export/plaskie.js';
+import { doPuwg } from './geo/dzialka.js';
+import { INSTRUKCJE } from './instrukcje.js';
+import { svgNaPng } from './render/png.js';
+import { raport } from './render/raport.js';
+import { rysujRzut } from './render/rzut.js';
+import { zbudujScene } from './render/scena.js';
+import * as T from './tools/tekst.js';
+import { WERSJA, zasob } from './zasoby.js';
+
+export const WIDOK = 'ui://dzialkowiec/koncepcja.html';
+/** Typ MIME, po którym aplikacje rozpoznają interaktywny widok (rozszerzenie MCP Apps). */
+const MIME_WIDOKU = 'text/html;profile=mcp-app';
+
+export interface OpcjeSerwera {
+  /** Zapisuje pliki raportu i zwraca ich adresy. Inaczej działa lokalnie, inaczej przez HTTP. */
+  zapisz: (
+    nazwa: string,
+    pliki: { nazwa: string; dane: Buffer; mime: string }[],
+  ) => Promise<{ nazwa: string; uri: string; mime: string }[]>;
+}
+
+type Tresc =
+  | { type: 'text'; text: string }
+  | { type: 'image'; data: string; mimeType: string }
+  | { type: 'resource_link'; uri: string; name: string; mimeType?: string };
+type Wynik = { content: Tresc[]; isError?: boolean; _meta?: Record<string, unknown> };
+
+const tekst = (...t: (string | false | null | undefined)[]): Wynik => ({
+  content: [{ type: 'text', text: t.filter(Boolean).join('\n') }],
+});
+const obraz = (png: Buffer): Tresc => ({ type: 'image', data: png.toString('base64'), mimeType: 'image/png' });
+
+/** Błąd źródła to informacja dla modelu, a nie awaria serwera. */
+const bezpiecznie =
+  <P>(f: (p: P) => Promise<Wynik>) =>
+  async (p: P): Promise<Wynik> => {
+    try {
+      return await f(p);
+    } catch (e) {
+      if (!(e instanceof BladZrodla)) console.error(e);
+      return {
+        content: [
+          {
+            type: 'text',
+            text:
+              e instanceof BladZrodla
+                ? e.message
+                : 'Nieoczekiwany błąd narzędzia. Spróbuj ponownie albo podaj identyfikator działki.',
+          },
+        ],
+        isError: true,
+      };
+    }
+  };
+
+const dzialka = z
+  .string()
+  .min(3)
+  .max(400)
+  .describe('Identyfikator (141201_1.0001.6509), kilka po przecinku, „obręb numer”, adres albo „szer, dł”');
+const zabudowa = z.enum(['wielorodzinna', 'szeregowa', 'blizniacza', 'jednorodzinna']);
+
+const parametry = {
+  zabudowa: zabudowa.default('wielorodzinna'),
+  intensywnosc: z.number().positive().max(20).optional().describe('maks. nadziemna intensywność'),
+  zabudowa_proc: z.number().positive().max(100).optional().describe('maks. powierzchnia zabudowy, %'),
+  zielen_proc: z.number().min(0).max(100).optional().describe('min. powierzchnia biologicznie czynna, %'),
+  wysokosc: z.number().positive().max(250).optional().describe('m'),
+  kondygnacje: z.number().int().positive().max(60).optional(),
+  parking: z.number().min(0).max(5).optional().describe('miejsc na mieszkanie'),
+  parking_100m2: z.number().min(0).max(10).optional().describe('miejsc na 100 m² PUM, zamiast „parking”'),
+  linia_zabudowy: z.number().min(0).max(100).optional().describe('m od granicy z drogą'),
+  srodmiejska: z.boolean().optional().describe('tylko gdy plan tak mówi'),
+  srednie_mieszkanie: z.number().min(25).max(200).optional().describe('m², domyślnie 50'),
+  parkowanie: z.enum(['auto', 'naziemne', 'podziemne']).optional(),
+  parter_uslugowy: z.boolean().optional(),
+  min_dzialka: z.number().positive().optional().describe('m² na dom'),
+  droga_od_boku: z.string().max(20).optional().describe('litery boków, np. „A,C”'),
+};
+const schematParametrow = z.object(parametry);
+type Parametry = z.infer<typeof schematParametrow>;
+
+function ustalenia(p: Partial<Parametry>): Ustalenia {
+  const u: Ustalenia = {
+    intensywnosc: p.intensywnosc,
+    zabudowa: p.zabudowa_proc === undefined ? undefined : p.zabudowa_proc / 100,
+    zielen: p.zielen_proc === undefined ? undefined : p.zielen_proc / 100,
+    wysokosc: p.wysokosc,
+    kondygnacje: p.kondygnacje,
+    miejscNaMieszkanie: p.parking,
+    miejscNa100m2: p.parking_100m2,
+    liniaZabudowy: p.linia_zabudowy,
+    srodmiejska: p.srodmiejska,
+    minDzialka: p.min_dzialka,
+  };
+  return Object.fromEntries(Object.entries(u).filter(([, v]) => v !== undefined));
+}
+
+async function znajdz(q: string): Promise<A.Teren> {
+  const t = await A.odszukaj(q);
+  if ('kandydaci' in t)
+    throw new BladZrodla(
+      'Wyszukiwanie',
+      `${t.opis}. Podaj identyfikator: ${t.kandydaci.map((k) => `${k.id} (${k.gmina}, pow. ${k.powiat})`).join('; ')}`,
+      300,
+    );
+  return A.wczytaj(t.idy);
+}
+
+async function policzDla(t: A.Teren, p: Parametry): Promise<A.Analiza> {
+  let u = ustalenia(p);
+  let zrodlo: string | undefined;
+  // Bez żadnych limitów z rozmowy sięgamy po strefę planu ogólnego. To górna granica, a nie zapis planu miejscowego.
+  if (
+    u.intensywnosc === undefined &&
+    u.zabudowa === undefined &&
+    u.wysokosc === undefined &&
+    u.kondygnacje === undefined
+  ) {
+    const s = await sprobuj(A.plan(t));
+    const z0 = s.ok ? A.limityZPlanuOgolnego(s.dane) : null;
+    if (z0) {
+      u = { ...Object.fromEntries(Object.entries(z0.ustalenia).filter(([, v]) => v !== undefined)), ...u };
+      zrodlo = z0.opis;
+    }
+  }
+  return A.policz(
+    t,
+    {
+      zabudowa: p.zabudowa as Zabudowa,
+      ustalenia: u,
+      zalozenia: {
+        parkowanie: p.parkowanie,
+        parterUslugowy: p.parter_uslugowy,
+        ...(p.srednie_mieszkanie ? { srednieMieszkanie: p.srednie_mieszkanie } : {}),
+      },
+      drogaOdBoku: p.droga_od_boku?.toUpperCase().match(/[A-Z]{1,2}/g) ?? undefined,
+    },
+    zrodlo,
+  );
+}
+
+export async function rzutPng(a: A.Analiza, wariant = 0, szerokosc = 760): Promise<Buffer> {
+  return svgNaPng(rzutSvg(a, wariant, szerokosc));
+}
+export const rzutSvg = (a: A.Analiza, wariant = 0, szerokosc = 760): string =>
+  rysujRzut(a.wynik.dzialka, {
+    wariant: a.wynik.warianty[wariant],
+    obszarZabudowy: a.wynik.obszarZabudowy,
+    budynki: a.teren.osm?.budynki,
+    drogi: a.teren.osm?.drogi,
+    szerokosc,
+  });
+
+const dataMiesiecyTemu = (n: number): string => {
+  const d = new Date();
+  d.setMonth(d.getMonth() - n);
+  return d.toISOString().slice(0, 10);
+};
+
+/** Komplet plików dla jednej analizy. Brak któregoś źródła nie zatrzymuje raportu. */
+export async function plikiRaportu(
+  a: A.Analiza,
+  wniosek?: string,
+): Promise<{ nazwa: string; dane: Buffer; mime: string }[]> {
+  const t = a.teren;
+  const odDaty = dataMiesiecyTemu(24);
+  const plan = await A.plan(t);
+  const [zagrozenia, transakcje, rysunek, czcionki, widok] = await Promise.all([
+    A.zagrozenia(t, plan),
+    sprobuj(pobierzTransakcje({ punkt: doPuwg(t.dzialka, { x: 0, y: 0 }), rodzaj: 'dzialki', promien: 1500, odDaty })),
+    plan.mpzp.jest ? sprobuj(rysunekPlanu(t.dzialka, 900)) : null,
+    zasob('czcionki.css'),
+    zasob('widok.html'),
+  ]);
+  const w = a.wynik.warianty[0];
+  const html = raport({
+    a,
+    plan,
+    zagrozenia,
+    transakcje: transakcje.ok ? transakcje.dane : [],
+    odDaty,
+    rzuty: a.wynik.warianty.map((_, i) => rzutSvg(a, i, i === 0 ? 900 : 600)),
+    rysunekPlanu:
+      rysunek?.ok && rysunek.dane
+        ? `data:image/png;base64,${PNG.sync.write(rysunek.dane.png).toString('base64')}`
+        : undefined,
+    wniosek,
+    czcionki: czcionki.toString('utf8'),
+  });
+  const scena = JSON.stringify(zbudujScene(a)).replaceAll('<', '\\u003c');
+  const model3d = widok.toString('utf8').replace('/*SCENA*/', () => `window.__SCENA__=${scena}`);
+  const plik = (nazwa: string, dane: string | Buffer, mime: string) => ({
+    nazwa,
+    dane: Buffer.isBuffer(dane) ? dane : Buffer.from(dane),
+    mime,
+  });
+  return [
+    plik('raport.html', html, 'text/html; charset=utf-8'),
+    ...(w
+      ? [
+          plik('model-3d.html', model3d, 'text/html; charset=utf-8'),
+          plik('koncepcja.dxf', dxf(a, w), 'image/vnd.dxf'),
+          plik('koncepcja.ifc', ifc(a, w), 'application/x-step'),
+          plik('koncepcja.glb', glb(a, w), 'model/gltf-binary'),
+          plik('koncepcja.geojson', geojson(a, w), 'application/geo+json'),
+          plik('zestawienie.csv', csv(a), 'text/csv; charset=utf-8'),
+        ]
+      : []),
+  ];
+}
+
+export function utworzSerwer(o: OpcjeSerwera): McpServer {
+  const s = new McpServer(
+    {
+      name: 'dzialkowiec',
+      title: 'Działkowiec',
+      version: WERSJA,
+      websiteUrl: 'https://github.com/wisniabobo/dzialkowiec-mcp',
+    },
+    { instructions: INSTRUKCJE },
+  );
+  const odczyt = { readOnlyHint: true, openWorldHint: true } as const;
+
+  s.registerTool(
+    'analizuj_dzialke',
+    {
+      title: 'Analiza działki',
+      description:
+        'Pierwszy krok: położenie, wymiary, stan planistyczny i droga do pozwolenia, 15 zagrożeń w skrócie. Bez obliczania PUM.',
+      inputSchema: z.object({ dzialka }),
+      annotations: odczyt,
+    },
+    bezpiecznie(async (p: { dzialka: string }) => {
+      const t = await znajdz(p.dzialka);
+      const plan = await A.plan(t);
+      const zag = await A.zagrozenia(t, plan);
+      return tekst(
+        T.opisDzialki(t),
+        '',
+        T.opisPlanu(plan),
+        '',
+        T.opisZagrozen(zag),
+        T.nieSprawdzone(),
+        t.uwagi.length > 0 && `Zastrzeżenia: ${t.uwagi.join(' ')}`,
+        plan.mpzp.jest ? 'Dalej: sprawdz_plan (rysunek i uchwała), potem policz_chlonnosc z limitami z planu.' : null,
+      );
+    }),
+  );
+
+  s.registerTool(
+    'sprawdz_plan',
+    {
+      title: 'Plan miejscowy i ogólny',
+      description:
+        'Rysunek planu z czerwonym obrysem działki (odczytaj z niego symbol terenu i linie zabudowy) oraz linki do uchwał.',
+      inputSchema: z.object({ dzialka, rysunek: z.boolean().default(true) }),
+      annotations: odczyt,
+    },
+    bezpiecznie(async (p: { dzialka: string; rysunek: boolean }) => {
+      const t = await znajdz(p.dzialka);
+      const plan = await A.plan(t);
+      const obow = plan.mpzp.akty.filter((a) => a.obowiazuje).slice(0, 3);
+      const [rys, ...uchw] = await Promise.all([
+        p.rysunek && plan.mpzp.jest ? sprobuj(rysunekPlanu(t.dzialka)) : null,
+        ...obow.map((a) => sprobuj(uchwalyPlanu(a.id))),
+      ]);
+      const linki = [
+        ...uchw.flatMap((u) => (u?.ok ? u.dane.map((d) => `${d.tytul.slice(0, 140)}: ${d.linki[0]}`) : [])),
+        ...plan.mpzp.linki.slice(0, 3),
+        ...(plan.pog?.uchwala ? [`Plan ogólny: ${plan.pog.uchwala}`] : []),
+      ];
+      const strony = obow.flatMap((a) => (a.strona ? [a.strona] : []));
+      const atr = Object.entries(plan.mpzp.atrybuty)
+        .filter(([k, v]) => v && v.length < 160 && !/shape|objectid|gdb|^id|gml|geom|http/i.test(k + v))
+        .slice(0, 10);
+      const w = tekst(
+        T.naglowekDzialki(t),
+        T.opisPlanu(plan),
+        atr.length > 0 && `Dane z urzędu: ${atr.map(([k, v]) => `${k}: ${v}`).join('; ')}`,
+        linki.length > 0 && `Uchwały:\n${linki.map((l) => `- ${l}`).join('\n')}`,
+        strony.length > 0 && `Rejestr Urbanistyczny: ${strony.join(' ')}`,
+        rys?.ok && rys.dane
+          ? 'Rysunek poniżej, działka w czerwonym obrysie, północ u góry.'
+          : plan.mpzp.jest
+            ? 'Gmina nie udostępnia czytelnego rysunku planu. Poproś w urzędzie o wypis i wyrys.'
+            : null,
+        linki.length > 0 && 'Dalej: czytaj_uchwale z linkiem i symbolem.',
+      );
+      if (rys?.ok && rys.dane) w.content.push(obraz(PNG.sync.write(rys.dane.png)));
+      return w;
+    }),
+  );
+
+  s.registerTool(
+    'czytaj_uchwale',
+    {
+      title: 'Zapisy uchwały dla terenu',
+      description: 'Wyciąga z uchwały planu (PDF lub strona) paragraf dla danego symbolu i zasady parkowania.',
+      inputSchema: z.object({ url: z.string().max(600), symbol: z.string().max(20).optional().describe('np. 14MU') }),
+      annotations: odczyt,
+    },
+    bezpiecznie(async (p: { url: string; symbol?: string }) => {
+      let u: Uchwala = await wczytajUchwale(p.url);
+      let w = wyciagZUchwaly(u.tekst, p.symbol);
+      // Strona BIP albo dziennika urzędowego zwykle tylko prowadzi do pliku z uchwałą.
+      if (!w.znaleziono && u.pliki.length) {
+        const pdf = (f: { opis: string; url: string }) =>
+          Number(/\.pdf(\?|$)/i.test(f.url)) - Number(/rysun|mapa|admin/i.test(`${f.opis} ${f.url}`));
+        for (const f of [...u.pliki].sort((x, y) => pdf(y) - pdf(x)).slice(0, 3)) {
+          const r = await sprobuj(wczytajUchwale(f.url));
+          if (!r.ok) continue;
+          const w2 = wyciagZUchwaly(r.dane.tekst, p.symbol);
+          if (!w2.znaleziono && w2.tresc.length <= w.tresc.length) continue;
+          w = w2;
+          u = { ...r.dane, pliki: u.pliki };
+          if (w.znaleziono) break;
+        }
+      }
+      return tekst(
+        `Źródło: ${u.url}${u.strony ? ` (${u.strony} str.)` : ''}`,
+        p.symbol &&
+          !w.znaleziono &&
+          `Nie znaleziono paragrafu dla ${p.symbol}. Symbole w tekście: ${w.symbole.join(', ') || 'brak'}.`,
+        w.tresc || 'W tekście nie ma zapisów o parametrach zabudowy.',
+        !w.znaleziono &&
+          u.pliki.length > 0 &&
+          `Pliki na stronie:\n${u.pliki.map((f) => `- ${f.opis}: ${f.url}`).join('\n')}`,
+      );
+    }),
+  );
+
+  s.registerTool(
+    'policz_chlonnosc',
+    {
+      title: 'Chłonność i koncepcja 3D',
+      description:
+        'Liczy PUM, mieszkania, parking i zieleń dla konkretnego układu budynków zgodnego z WT 2026, w wariantach, i pokazuje model 3D. Podaj limity z planu lub WZ.',
+      inputSchema: z.object({
+        dzialka,
+        ...parametry,
+        rysunek: z.boolean().optional().describe('dołącz obraz rzutu, gdy klient nie pokazuje widoku 3D'),
+      }),
+      annotations: { ...odczyt, idempotentHint: true },
+      _meta: { ui: { resourceUri: WIDOK }, 'ui/resourceUri': WIDOK },
+    },
+    bezpiecznie(async (p: Parametry & { dzialka: string; rysunek?: boolean }) => {
+      const t = await znajdz(p.dzialka);
+      const a = await policzDla(t, p);
+      const w = tekst(T.opisChlonnosci(a), t.uwagi.length > 0 && `Dane: ${t.uwagi.join(' ')}`);
+      if (p.rysunek && a.wynik.warianty.length) w.content.push(obraz(await rzutPng(a)));
+      w._meta = { scena: zbudujScene(a), zapytanie: p };
+      return w;
+    }),
+  );
+
+  s.registerTool(
+    'sprawdz_zagrozenia',
+    {
+      title: 'Zagrożenia szczegółowo',
+      description:
+        'Dla wybranych kategorii: fakt, skutek dla budowy, co zrobić i źródło. Bez zakresu sprawdza wszystkie.',
+      inputSchema: z.object({
+        dzialka,
+        zakres: z.array(z.enum(Object.keys(KATEGORIE) as [Kategoria, ...Kategoria[]])).optional(),
+      }),
+      annotations: odczyt,
+    },
+    bezpiecznie(async (p: { dzialka: string; zakres?: Kategoria[] }) => {
+      const t = await znajdz(p.dzialka);
+      const plan = await sprobuj(A.plan(t));
+      const zag = await A.zagrozenia(t, plan.ok ? plan.dane : null, p.zakres);
+      return tekst(T.naglowekDzialki(t), T.opisZagrozen(zag, true), !p.zakres && T.nieSprawdzone());
+    }),
+  );
+
+  s.registerTool(
+    'transakcje_w_okolicy',
+    {
+      title: 'Ceny transakcyjne',
+      description:
+        'Surowe transakcje działek lub mieszkań z Rejestru Cen Nieruchomości wokół działki. Bez średnich i wyceny.',
+      inputSchema: z.object({
+        dzialka,
+        rodzaj: z.enum(['dzialki', 'lokale']).default('dzialki'),
+        promien: z.number().int().min(200).max(5000).default(1500).describe('m'),
+        miesiecy: z.number().int().min(3).max(60).default(24),
+        ile: z.number().int().min(5).max(60).default(20),
+      }),
+      annotations: odczyt,
+    },
+    bezpiecznie(
+      async (p: { dzialka: string; rodzaj: 'dzialki' | 'lokale'; promien: number; miesiecy: number; ile: number }) => {
+        const t = await znajdz(p.dzialka);
+        const odDaty = dataMiesiecyTemu(p.miesiecy);
+        const tr = await pobierzTransakcje({
+          punkt: doPuwg(t.dzialka, { x: 0, y: 0 }),
+          rodzaj: p.rodzaj,
+          promien: p.promien,
+          odDaty,
+        });
+        return tekst(T.opisTransakcji(tr, p.rodzaj === 'dzialki' ? 'działki' : 'mieszkania', p.promien, odDaty, p.ile));
+      },
+    ),
+  );
+
+  s.registerTool(
+    'przygotuj_raport',
+    {
+      title: 'Raport i pliki CAD',
+      description:
+        'Tworzy raport do druku, model 3D oraz pliki DXF, IFC, GLB, GeoJSON i CSV. Użyj po policz_chlonnosc.',
+      inputSchema: z.object({
+        analiza: z.string().max(12).describe('identyfikator z policz_chlonnosc'),
+        wniosek: z
+          .string()
+          .max(4000)
+          .optional()
+          .describe('Twoje podsumowanie dla klienta, prostym językiem; trafi na początek raportu'),
+      }),
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+    },
+    bezpiecznie(async (p: { analiza: string; wniosek?: string }) => {
+      const a = A.analiza(p.analiza);
+      if (!a)
+        throw new BladZrodla(
+          'Raport',
+          `nie ma analizy ${p.analiza} w pamięci. Policz ją ponownie przez policz_chlonnosc`,
+          404,
+        );
+      const pliki = await plikiRaportu(a, p.wniosek);
+      const nazwa = `${a.teren.ewid[0]?.id.replace(/[^\w.-]/g, '-') ?? 'dzialka'}_${a.id}`;
+      const zapisane = await o.zapisz(nazwa, pliki);
+      const w = tekst(
+        `Gotowe pliki dla ${a.teren.ewid.map((e) => e.id).join(', ')}:`,
+        ...zapisane.map((f) => `- ${f.nazwa}: ${f.uri}`),
+        'Raport otwiera się w przeglądarce; PDF powstaje przez Drukuj → Zapisz jako PDF.',
+      );
+      return w;
+    }),
+  );
+
+  s.registerPrompt(
+    'analiza_dzialki',
+    {
+      title: 'Pełna analiza działki',
+      description: 'Od planu i zagrożeń po PUM, koncepcję i listę pytań przed zakupem',
+      argsSchema: z.object({
+        dzialka: z.string().describe('identyfikator działki albo adres'),
+        cel: z.string().optional().describe('np. „blok na sprzedaż”, „dom dla rodziny”'),
+      }),
+    },
+    ({ dzialka: d, cel }) => ({
+      messages: [
+        {
+          role: 'user' as const,
+          content: {
+            type: 'text' as const,
+            text: `Sprawdź działkę ${d}${cel ? ` pod cel: ${cel}` : ''} tak, jak zrobiłby to architekt przed moim zakupem.
+Zacznij od jednozdaniowego wniosku: kupować, negocjować czy odpuścić, i dlaczego. Potem: co mówi plan, co można zbudować (PUM, mieszkania lub domy, parking), co to ogranicza, zagrożenia od najpoważniejszego i lista rzeczy do sprawdzenia przed podpisaniem umowy. Pisz prosto, bez żargonu.`,
+          },
+        },
+      ],
+    }),
+  );
+
+  s.registerResource(
+    'Koncepcja 3D',
+    WIDOK,
+    { title: 'Koncepcja 3D', mimeType: MIME_WIDOKU, _meta: { ui: { prefersBorder: false } } },
+    async (uri) => ({
+      contents: [
+        {
+          uri: uri.href,
+          mimeType: MIME_WIDOKU,
+          text: (await zasob('widok.html')).toString('utf8'),
+          _meta: { ui: { prefersBorder: false } },
+        },
+      ],
+    }),
+  );
+  return s;
+}
