@@ -81,6 +81,21 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
   const tekst = (p: { x: number; y: number }, t: string, r: number, extra = '') =>
     `<text x="${f(p.x)}" y="${f(p.y)}" font-size="${r}" text-anchor="middle" dominant-baseline="central" ${extra}>${esc(t)}</text>`;
   const pismo = Math.max(10, Math.min(15, W / 64));
+  /** Bramy dokowe: krótkie grube kreski co 5 m na ścianie wspólnej hali i placu. */
+  const doki = (hala: Pierscien, plac: Pierscien): string[] => {
+    for (const [i, a] of hala.entries()) {
+      const b = hala[(i + 1) % hala.length] as Punkt;
+      const L = odleglosc(a, b);
+      if (L < 15 || Math.max(doBrzegu(a, plac), doBrzegu(b, plac)) > 0.5) continue;
+      const ile = Math.floor((L - 4) / 5);
+      return Array.from({ length: ile }, (_, k) => {
+        const [t0, t1] = [(2 + k * 5 + 1) / L, (2 + k * 5 + 4) / L];
+        const [p, q] = [t0, t1].map((t) => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })) as [Punkt, Punkt];
+        return `<path d="M${f(X(p))} ${f(Y(p))}L${f(X(q))} ${f(Y(q))}" stroke="${BARWY.tusz}" stroke-width="4.5"/>`;
+      });
+    }
+    return [];
+  };
 
   // Otoczenie
   for (const r of o.drogi ?? [])
@@ -109,6 +124,19 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
       );
     c.push(`<path d="${sciezka(t.dojscia)}" fill="${BARWY.chodnik}" stroke="#c9ced3" stroke-width=".5"/>`);
     c.push(`<path d="${sciezka(t.dojazdy)}" fill="${BARWY.jezdnia}"/>`);
+    for (const q of w.bryly) {
+      if (!q.plac) continue;
+      const p = punktWewnetrzny([q.plac]);
+      const r = ramka(q.plac);
+      c.push(`<path d="${sciezka([q.plac])}" fill="${BARWY.jezdnia}"/>`, ...doki(q.rzut, q.plac));
+      if (
+        Math.min(r.maxX - r.minX, r.maxY - r.minY) * s > pismo * 1.6 &&
+        Math.max(r.maxX - r.minX, r.maxY - r.minY) * s > pismo * 8
+      ) {
+        const obrot = r.maxY - r.minY > r.maxX - r.minX ? ` transform="rotate(-90 ${f(X(p))} ${f(Y(p))})"` : '';
+        c.push(tekst({ x: X(p), y: Y(p) }, 'plac manewrowy', pismo * 0.85, `fill="${BARWY.tusz}"${obrot}`));
+      }
+    }
     for (const g of t.parkingi) {
       c.push(`<path d="${sciezka([g.manewrowa])}" fill="${BARWY.jezdnia}"/>`);
       c.push(`<path d="${sciezka(g.stanowiska)}" fill="#fff" stroke="${BARWY.szary}" stroke-width=".7"/>`);
@@ -224,6 +252,9 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H + stopka}" width="${W}" height="${H + stopka}" font-family="Barlow, 'DIN Alternate', 'Segoe UI', sans-serif" role="img" aria-label="${esc(o.tytul ?? 'Koncepcja zagospodarowania działki')}"><defs><pattern id="szraf" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V6" stroke="${BARWY.tusz}" stroke-width=".9" stroke-opacity=".5"/></pattern><pattern id="rampa" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="5" height="5" fill="${BARWY.jezdnia}"/><path d="M0 2.5H5" stroke="#8a939b" stroke-width=".7"/></pattern><marker id="kreska" viewBox="-5 -5 10 10" markerWidth="9" markerHeight="9" orient="auto"><path d="M-3 3L3 -3" stroke="${BARWY.czerwien}" stroke-width="1.4"/></marker><clipPath id="kadr"><rect width="${W}" height="${H + stopka}"/></clipPath></defs><rect width="${W}" height="${H + stopka}" fill="${BARWY.tlo}"/><g clip-path="url(#kadr)">${c.join('')}</g></svg>`;
 }
+
+const doBrzegu = (p: Punkt, r: Pierscien): number =>
+  Math.min(...r.map((a, i) => odlegloscOdOdcinka(p, a, r[(i + 1) % r.length] as Punkt)));
 
 function srodekLamanej(l: Punkt[]): Punkt {
   let dl = 0;

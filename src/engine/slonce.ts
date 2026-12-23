@@ -196,7 +196,7 @@ export function zbadajSlonce(
   sasiedzi: BudynekSasiada[],
   slonce: PozycjaSlonca[],
   srodmiejska: boolean,
-): Naslonecznienie & { przeslonieteUdzial: number; sasiedziPrzeslonieci: number } {
+): Naslonecznienie & { przeslonieteUdzial: number; sasiedziPrzeslonieci: number; bezSlonca: number } {
   const wymagane = srodmiejska ? WT.NASLONECZNIENIE.godzinySrodmiejska : WT.NASLONECZNIENIE.godziny;
   const obce = sasiedzi.map((s) => przeszkoda(s.rzut, s.wysokosc));
   const nowe = bryly.map((b) => przeszkoda([b.rzut], b.wysokosc));
@@ -208,13 +208,17 @@ export function zbadajSlonce(
   let dlugoscElewacji = 0;
   const strony = new Map<string, { slaba: number; cala: number }>();
   const punkty: Naslonecznienie['punkty'] = [];
-  for (const b of bryly)
+  // Budynki, w których żadne okno nie ma wymaganego słońca. Dla domu to rozstrzyga: wystarczy jeden pokój (§ 56).
+  let bezSlonca = 0;
+  for (const b of bryly) {
+    let najlepiej = 0;
     for (const p of punktyElewacji([b.rzut])) {
       const s = strony.get(p.strona) ?? { slaba: 0, cala: 0 };
       // Im wyżej, tym więcej słońca, więc patrzymy na parter, środek i ostatnie piętro.
       const poziomy = [...new Set([0, Math.floor((b.kondygnacje - 1) / 2), b.kondygnacje - 1])];
       for (const k of poziomy) {
         const h = godzinySlonca(p, OKNO_PARTERU + k * b.wysokoscKondygnacji, p.normalna, wszystko, slonce);
+        najlepiej = Math.max(najlepiej, h);
         const waga = p.dlugosc / poziomy.length;
         s.cala += waga;
         razem += waga;
@@ -226,6 +230,8 @@ export function zbadajSlonce(
       dlugoscElewacji += p.dlugosc;
       if (przesloniete(p, OKNO_PARTERU, p.normalna, wszystko, srodmiejska)) zaslonieta += p.dlugosc;
     }
+    if (najlepiej + 1e-6 < wymagane) bezSlonca++;
+  }
 
   let zbadani = 0;
   let pogorszeni = 0;
@@ -259,6 +265,7 @@ export function zbadajSlonce(
     sasiedziZbadani: zbadani,
     przeslonieteUdzial: dlugoscElewacji ? zaslonieta / dlugoscElewacji : 0,
     sasiedziPrzeslonieci: przeslonieci,
+    bezSlonca,
     punkty,
   };
 }

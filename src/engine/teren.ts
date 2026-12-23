@@ -5,6 +5,7 @@ import {
   obrocObszar,
   odleglosc,
   odlegloscOdBrzegu,
+  odlegloscOdOdcinka,
   odsun,
   otoczLinie,
   type Pierscien,
@@ -21,6 +22,7 @@ import {
 } from '../geo/geometria.js';
 import * as WT from '../law/wt.js';
 import { liczbaKlatek } from './pum.js';
+import { RODZAJE } from './rodzaje.js';
 import { Siatka } from './siatka.js';
 import { godzinySlonca, type PozycjaSlonca, przeszkoda } from './slonce.js';
 import type { BilansTerenu, Bryla, GrupaMiejsc, Otoczenie, Parkowanie, Zabudowa, Zagospodarowanie } from './typy.js';
@@ -51,6 +53,8 @@ export interface WynikTerenu {
   bilans: BilansTerenu;
   /** Czego nie udało się zmieścić, słowami. */
   braki: string[];
+  /** Numery budynków (z `bryly`), przy których nie zmieścił się podjazd. */
+  bezPodjazdu: number[];
 }
 
 interface ModulParkingu {
@@ -181,6 +185,9 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   let drogi = linie(true);
   let inne = linie(false);
   const braki: string[] = [];
+  const rodzaj = RODZAJE[d.zabudowa];
+  /** Place manewrowe przy dokach: twarda nawierzchnia, na której nic innego nie stanie. */
+  const place = d.bryly.flatMap((b) => (b.plac ? R([b.plac]) : []));
   if (drogi.length === 0) {
     // Bez rozpoznanej drogi zakładamy wjazd od boku A; mówi o tym osobna uwaga w wyniku.
     drogi = inne.slice(0, 1);
@@ -203,6 +210,11 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
     const y1 = Math.min(g.h, Math.ceil((b.maxY + zapas - g.ramka.minY) / c - 1e-6));
     for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) m[y * g.w + x] = wartosc;
   };
+  /** Wielokąt ustawiony skośnie do siatki: zaznaczamy pola, których środek w nim leży. */
+  const zaznaczWielokat = (m: Uint8Array, r: Pierscien) => {
+    const w = g.maska([r]);
+    for (let i = 0; i < ile; i++) if (w[i]) m[i] = 1;
+  };
   const iloczyn = (a: Uint8Array, zakazane: Uint8Array) => {
     const w = new Uint8Array(ile);
     for (let i = 0; i < ile; i++) w[i] = a[i] && !zakazane[i] ? 1 : 0;
@@ -216,7 +228,8 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
     bez(
       wGranicach,
       bufory(inne, WT.parkingOdGranicy(10)),
-      wokol(budynki, WT.parkingOdOkna(10)),
+      // Odległość od okien dotyczy mieszkań, szkół i lecznic, a nie biur, sklepów i hal (§ 16 ust. 1).
+      wokol(budynki, rodzaj.mieszkalny ? WT.parkingOdOkna(10) : 1.5),
       wokol(okna, WT.parkingOdOkna(10)),
     ),
   );
@@ -224,7 +237,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
     bez(
       wGranicach,
       bufory(inne, WT.parkingOdGranicy(11)),
-      wokol(budynki, WT.parkingOdOkna(11)),
+      wokol(budynki, rodzaj.mieszkalny ? WT.parkingOdOkna(11) : 1.5),
       wokol(okna, WT.parkingOdOkna(11)),
     ),
   );
@@ -238,6 +251,8 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   const odDrogi = g.odleglosci(polaDrogi, osJezdni).d;
   /** Pola tuż przy granicy z drogą: droga manewrowa, która ich dotyka, ma wjazd wprost z ulicy. */
   const przyUlicy = g.maska(przeciecie(dzialka, bufory(drogi, Math.max(1.2, 1.5 * c))));
+
+  for (const p of place) zaznaczWielokat(zajete, p);
 
   const parkingi: GrupaMiejsc[] = [];
   const duzeGrupy: Pierscien[] = [];
@@ -473,7 +488,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
 
   const postawPlac = () => {
     const m2 = WT.placZabaw(d.mieszkania);
-    if (!m2 || d.zabudowa !== 'wielorodzinna') return;
+    if (!m2) return;
     const odStanowisk: Obszar = parkingi.map((p) => prostokatZRamki(p.stanowiska.flat()));
     const strefa = bez(
       wGranicach,
@@ -517,7 +532,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   };
 
   const postawOdpady = () => {
-    if (d.zabudowa !== 'wielorodzinna') return;
+    if (!rodzaj.ciagly) return;
     const strefa = bez(
       wGranicach,
       wokol(budynki, WT.ODPADY.odOkna),
@@ -546,7 +561,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   // Garaż podziemny: obrys rośnie wokół budynku, aż osiągnie potrzebną powierzchnię.
   let garaz: Zagospodarowanie['garaz'];
   let wjazd: Pierscien | undefined;
-  if (d.parkowanie === 'podziemne' && d.garaz > 0 && d.zabudowa === 'wielorodzinna') {
+  if (d.parkowanie === 'podziemne' && d.garaz > 0 && rodzaj.garaz) {
     const maks = odsun(dzialka, d.maks ? -0.5 : -1.5);
     const przy = (r: number) => przeciecie(odsun(budynki, r), maks);
     let dol = 0;
@@ -585,7 +600,8 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   }
 
   let naziemne = 0;
-  if (d.zabudowa === 'wielorodzinna') {
+  const bezPodjazdu: number[] = [];
+  if (rodzaj.ciagly) {
     if (najpierwPlac) {
       postawPlac();
       postawOdpady();
@@ -610,7 +626,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
     }
   } else {
     // Domy: dwa miejsca przed każdym, prosto z jezdni wzdłuż szeregu (§ 16 ust. 6).
-    for (const b of d.bryly) {
+    for (const [numer, b] of d.bryly.entries()) {
       const r = ramkaObszaru(R([b.rzut]));
       const n = b.lokale ?? 1;
       const modul = (r.maxX - r.minX) / n;
@@ -641,28 +657,38 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
         for (const s of mieszcza) zaznacz(zajete, s, 0, 1);
         naziemne += mieszcza.length;
       } else {
-        // Dom blisko drogi: podjazd 5 × 5 m obok albo przed nim, wjazd wprost z ulicy.
+        // Dom blisko drogi: podjazd 5 × 5 m przed nim albo obok. Od okien własnego domu odległości nie trzeba,
+        // a od granicy wystarczy żywopłot (§ 16 ust. 6 i 7).
         const podjazd = postawProstokat(
           25,
-          iloczyn(g.maska(bez(wGranicach, wokol(budynki, 0.4), bufory(inne, 1.5))), zajete),
-          [1],
-          (q) =>
-            odDrogi[
-              g.indeks({
-                x: ((q[0] as Punkt).x + (q[2] as Punkt).x) / 2,
-                y: ((q[0] as Punkt).y + (q[2] as Punkt).y) / 2,
-              })
-            ] ?? Infinity,
+          iloczyn(g.maska(bez(wGranicach, wokol(budynki, 0.3), bufory(inne, 0.6))), zajete),
+          [1, 2, 0.5],
+          (q) => {
+            const b = ramka(q);
+            const odUlicy = Math.min(...drogi.flatMap((l) => q.map((p) => odlegloscOdLinii(p, l))));
+            // Wprost z ulicy albo wzdłuż boku domu, jeśli da się tam dojechać.
+            if (odUlicy < 1.6) return odUlicy;
+            return odDrogi[g.indeks({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 })] ?? Infinity;
+          },
         );
         if (podjazd) {
           const q = ramka(podjazd);
-          const stanowiska = [0, 1].map((k) =>
-            prostokat(q.minX + k * S.szerokosc, q.minY, q.minX + (k + 1) * S.szerokosc, q.minY + S.dlugosc),
-          );
+          // Obok siebie albo, na wąskim podjeździe, jedno za drugim.
+          const [szer, dl] = [q.maxX - q.minX, q.maxY - q.minY];
+          const stanowiska =
+            Math.abs(szer - dl) < 1.5
+              ? [0, 1].map((k) =>
+                  prostokat(q.minX + k * S.szerokosc, q.minY, q.minX + (k + 1) * S.szerokosc, q.minY + S.dlugosc),
+                )
+              : [0, 1].map((k) =>
+                  szer > dl
+                    ? prostokat(q.minX + k * S.dlugosc, q.minY, q.minX + (k + 1) * S.dlugosc, q.minY + S.szerokosc)
+                    : prostokat(q.minX, q.minY + k * S.dlugosc, q.minX + S.szerokosc, q.minY + (k + 1) * S.dlugosc),
+                );
           parkingi.push({ stanowiska, manewrowa: podjazd });
           for (const s of stanowiska) zaznacz(zajete, s, 0, 1);
           naziemne += 2;
-        }
+        } else bezPodjazdu.push(numer);
       }
     }
   }
@@ -671,6 +697,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   const osie = osieJazdy();
   if (wjazd) zaznacz(osie, wjazd, 0, 1);
   const cele: { r: Pierscien; grupa?: GrupaMiejsc }[] = [
+    ...place.map((r) => ({ r })),
     ...parkingi.map((p) => ({ r: p.manewrowa, grupa: p })),
     ...(wjazd ? [{ r: wjazd }] : []),
   ];
@@ -679,6 +706,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   for (const t of cele) {
     const { d: dist, skad } = g.odleglosci(zrodla, osie);
     const cel = najblizszePole(dist, t.r);
+    if (cel < 0 && place.includes(t.r)) braki.push('dojazd ciężarówek do placu przy dokach');
     if (cel < 0) {
       if (t.grupa) {
         parkingi.splice(parkingi.indexOf(t.grupa), 1);
@@ -699,6 +727,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
     braki.push(`${d.miejsca - naziemne} z ${d.miejsca} miejsc postojowych`);
 
   const stale: Obszar = [
+    ...place,
     ...parkingi.flatMap((p) => [...p.stanowiska, p.manewrowa]),
     ...(wjazd ? [wjazd] : []),
     ...(plac ? [plac] : []),
@@ -725,8 +754,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
       .filter((e) => odleglosc(e.a, e.b) >= 6)
       .sort((p, q) => odleglosc(q.a, q.b) - odleglosc(p.a, p.b))
       .slice(0, 2);
-    const klatek =
-      d.zabudowa === 'wielorodzinna' ? Math.round(liczbaKlatek(polePierscienia(r) / b.glebokosc, d.maks)) : 0;
+    const klatek = rodzaj.ciagly ? Math.round(liczbaKlatek(polePierscienia(r) / b.glebokosc, d.maks)) : 0;
     const wejscia = krawedzie.map((e) => {
       const L = odleglosc(e.a, e.b);
       const n = { x: (e.b.y - e.a.y) / L, y: -(e.b.x - e.a.x) / L };
@@ -755,6 +783,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   // Bilans z tego, co naprawdę narysowane.
   const A = pole(dzialka);
   const twarde = suma([
+    ...place,
     ...parkingi.flatMap((p) => [...p.stanowiska, p.manewrowa]),
     ...jezdnia,
     ...dojscia,
@@ -790,6 +819,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   return {
     naziemne,
     braki,
+    bezPodjazdu,
     bilans: { zielenGrunt, zielenStrop, zielenDach: 0, utwardzone: pole(twardeNaDzialce), zabudowa },
     teren: {
       parkingi: parkingi.map((p) => ({ stanowiska: p.stanowiska.map(Rn), manewrowa: Rn(p.manewrowa) })),
@@ -807,6 +837,12 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
     },
   };
 }
+
+const odlegloscOdLinii = (p: Punkt, l: Punkt[]): number => {
+  let m = Infinity;
+  for (let i = 1; i < l.length; i++) m = Math.min(m, odlegloscOdOdcinka(p, l[i - 1] as Punkt, l[i] as Punkt));
+  return m;
+};
 
 const prostokatZRamki = (p: Punkt[]): Pierscien => {
   const b = ramka(p);

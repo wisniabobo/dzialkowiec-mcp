@@ -136,6 +136,8 @@ export function ifc(a: Analiza, w: Wariant | undefined): string {
     zloz(bud, kond);
     return bud;
   });
+  for (const q of w?.bryly ?? [])
+    if (q.plac) naTerenie.push(element('Plac manewrowy', mTeren, bryla(q.plac, 0.05), 'jezdnia'));
   const g = w?.teren.garaz;
   if (g)
     for (const o of g.obrys)

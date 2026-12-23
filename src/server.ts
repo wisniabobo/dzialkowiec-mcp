@@ -74,7 +74,15 @@ const dzialka = z
   .describe(
     'Jedna albo dowolnie wiele działek: 141201_1.0001.6509, 6510, 6512-6530 (zakres), 123/* (wszystkie podziały), „obręb numery”, adresy po średniku albo „szer, dł”',
   );
-const zabudowa = z.enum(['wielorodzinna', 'szeregowa', 'blizniacza', 'jednorodzinna']);
+const zabudowa = z.enum([
+  'wielorodzinna',
+  'szeregowa',
+  'blizniacza',
+  'jednorodzinna',
+  'biurowa',
+  'handlowa',
+  'magazynowa',
+]);
 
 const parametry = {
   zabudowa: zabudowa.default('wielorodzinna'),
@@ -84,10 +92,21 @@ const parametry = {
   wysokosc: z.number().positive().max(250).optional().describe('m'),
   kondygnacje: z.number().int().positive().max(60).optional(),
   parking: z.number().min(0).max(5).optional().describe('miejsc na mieszkanie'),
-  parking_100m2: z.number().min(0).max(10).optional().describe('miejsc na 100 m² PUM, zamiast „parking”'),
+  parking_100m2: z
+    .number()
+    .min(0)
+    .max(10)
+    .optional()
+    .describe('miejsc na 100 m² PUM albo powierzchni najmu, zamiast „parking”'),
   linia_zabudowy: z.number().min(0).max(100).optional().describe('m od granicy z drogą'),
   srodmiejska: z.boolean().optional().describe('tylko gdy plan tak mówi'),
-  srednie_mieszkanie: z.number().min(25).max(200).optional().describe('m², domyślnie 50'),
+  srednie_mieszkanie: z
+    .number()
+    .min(25)
+    .max(500)
+    .optional()
+    .describe('m² mieszkania albo domu; domyślnie średnia nowych mieszkań w powiecie'),
+  ile_domow: z.number().int().positive().max(500).optional().describe('najwięcej domów, np. 1 na kilku działkach'),
   parkowanie: z.enum(['auto', 'naziemne', 'podziemne']).optional(),
   parter_uslugowy: z.boolean().optional(),
   min_dzialka: z.number().positive().optional().describe('m² na dom'),
@@ -149,6 +168,7 @@ async function policzDla(t: A.Teren, p: Parametry): Promise<A.Analiza> {
         parkowanie: p.parkowanie,
         parterUslugowy: p.parter_uslugowy,
         ...(p.srednie_mieszkanie ? { srednieMieszkanie: p.srednie_mieszkanie } : {}),
+        ...(p.ile_domow ? { ileDomow: p.ile_domow } : {}),
       },
       drogaOdBoku: p.droga_od_boku?.toUpperCase().match(/[A-Z]{1,2}/g) ?? undefined,
     },

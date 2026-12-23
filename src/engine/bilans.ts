@@ -1,6 +1,7 @@
 import type { Obszar } from '../geo/geometria.js';
 import * as WT from '../law/wt.js';
 import { type DaneBryly, daneBryly, liczbaKlatek, MODEL, powierzchnieBryly, zsumuj } from './pum.js';
+import { RODZAJE } from './rodzaje.js';
 import type { Ograniczenie, Parkowanie, Powierzchnie, Zabudowa } from './typy.js';
 import { rzuty, type Skrzydlo, skroc } from './uklad.js';
 
@@ -16,6 +17,8 @@ export interface Limity {
   miejscNa100m2: number;
   miejscNa100m2Uslug: number;
   minDzialka: number;
+  /** Najwięcej domów na terenie; Infinity, gdy nikt tego nie ograniczył. */
+  maksDomow: number;
 }
 
 export interface Program {
@@ -88,12 +91,13 @@ export function policzStan(skrzydla: Skrzydlo[], n: number, l: Limity, pr: Progr
   const A = l.powierzchniaDzialki;
   const obrysy = rzuty(skrzydla);
   const wielorodzinna = pr.zabudowa === 'wielorodzinna';
+  const rodzaj = RODZAJE[pr.zabudowa];
   const glebokosc = skrzydla[0]?.glebokosc ?? 12;
   const bryly: DaneBryly[] = obrysy.map((r) => {
     const b = daneBryly(r, glebokosc, n, { cofnieta: wielorodzinna && !pr.maks && n >= MODEL.cofnietaOd });
     return { ...b, lokale: liczbaDomow(pr.zabudowa, b.dlugosc) };
   });
-  const podziemie = wielorodzinna && parkowanie === 'podziemne';
+  const podziemie = rodzaj.garaz && parkowanie === 'podziemne';
   const powierzchnie = zsumuj(
     bryly.map((b) =>
       powierzchnieBryly(b, {
@@ -106,16 +110,20 @@ export function policzStan(skrzydla: Skrzydlo[], n: number, l: Limity, pr: Progr
   );
   const mieszkania = wielorodzinna
     ? ileMieszkan(powierzchnie.pum, pr.srednieMieszkanie, pr.maks)
-    : bryly.reduce((s, b) => s + (b.lokale ?? 1), 0);
+    : rodzaj.ciagly
+      ? 0
+      : bryly.reduce((s, b) => s + (b.lokale ?? 1), 0);
   const miejsca = liczbaMiejsc(l, mieszkania, powierzchnie);
 
   let garaz = 0;
   let poziomyGarazu = 0;
   let zielen: number;
-  if (wielorodzinna) {
+  if (rodzaj.ciagly) {
     const klatki = bryly.reduce((s, b) => s + Math.round(liczbaKlatek(b.dlugosc, pr.maks)), 0);
     const plac = WT.placZabaw(mieszkania);
-    const wspolne = klatki * TEREN.dojscieNaKlatke + TEREN.odpady + plac * 0.8;
+    // Przy hali najwięcej terenu zabiera plac manewrowy wzdłuż doków.
+    const manewry = skrzydla.reduce((s, q) => s + (q.plac ? q.dlugosc * q.plac.glebokosc : 0), 0);
+    const wspolne = klatki * TEREN.dojscieNaKlatke + TEREN.odpady + plac * 0.8 + manewry;
     if (podziemie) {
       const potrzeba = miejsca * TEREN.miejscePodziemne;
       const maks = A * (pr.maks ? 0.95 : 0.82);
@@ -142,8 +150,9 @@ export function policzStan(skrzydla: Skrzydlo[], n: number, l: Limity, pr: Progr
   if (powierzchnie.calkowita > l.intensywnosc * A * (1 + eps)) naruszenia.push('intensywność zabudowy');
   if (powierzchnie.zabudowy > l.zabudowa * A * (1 + eps)) naruszenia.push('powierzchnia zabudowy');
   if (zielen < l.zielen - eps) naruszenia.push('zieleń i parking');
-  if (!wielorodzinna && l.minDzialka > 0 && mieszkania > 1 && mieszkania > (A * 0.88) / l.minDzialka)
+  if (!rodzaj.ciagly && l.minDzialka > 0 && mieszkania > 1 && mieszkania > (A * 0.88) / l.minDzialka)
     naruszenia.push('minimalna działka na dom');
+  if (!rodzaj.ciagly && mieszkania > l.maksDomow) naruszenia.push('podana liczba domów');
   return {
     skrzydla,
     rzuty: obrysy,
@@ -161,15 +170,18 @@ export function policzStan(skrzydla: Skrzydlo[], n: number, l: Limity, pr: Progr
 /** Szerokość segmentu w szeregu [m]. */
 export const SEGMENT = 6.5;
 export const MIN_DLUGOSC: Record<Zabudowa, number> = {
-  wielorodzinna: 14,
+  wielorodzinna: RODZAJE.wielorodzinna.minDlugosc,
   szeregowa: 3 * SEGMENT,
   blizniacza: 15,
   jednorodzinna: 9,
+  biurowa: RODZAJE.biurowa.minDlugosc,
+  handlowa: RODZAJE.handlowa.minDlugosc,
+  magazynowa: RODZAJE.magazynowa.minDlugosc,
 };
 
-/** Ile domów mieści budynek danej długości. Dla bloku `undefined`: tam liczymy mieszkania. */
+/** Ile domów mieści budynek danej długości. Dla bloku i budynków użytkowych `undefined`. */
 export function liczbaDomow(zabudowa: Zabudowa, dlugosc: number): number | undefined {
-  if (zabudowa === 'wielorodzinna') return undefined;
+  if (RODZAJE[zabudowa].ciagly) return undefined;
   if (zabudowa === 'szeregowa') return Math.max(1, Math.round(dlugosc / SEGMENT));
   return zabudowa === 'blizniacza' ? 2 : 1;
 }
@@ -196,7 +208,7 @@ export function dopasuj(
   if (pelny.naruszenia.length === 0) return { stan: pelny, ogranicza: null };
   const minL = MIN_DLUGOSC[pr.zabudowa];
 
-  if (pr.zabudowa !== 'wielorodzinna') {
+  if (!RODZAJE[pr.zabudowa].ciagly) {
     // Domy ubywają po sztuce: od najkrótszych szeregów i ostatnich segmentów.
     let lista = [...skrzydla];
     let ostatnie = pelny.naruszenia;

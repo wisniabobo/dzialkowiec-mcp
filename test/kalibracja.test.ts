@@ -1,6 +1,14 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { type DaneBryly, DOKLADNOSC, MODEL, poOdsunieciu, powierzchnieBryly } from '../src/engine/pum.js';
+import {
+  type DaneBryly,
+  DOKLADNOSC,
+  DOKLADNOSC_DOMOW,
+  MODEL,
+  poOdsunieciu,
+  powierzchnieBryly,
+} from '../src/engine/pum.js';
+import { WZORCE } from '../src/engine/wzorce.js';
 
 /**
  * Model PUM na próbce prawdziwych polskich bloków (test/dane/budynki.csv): wymiary z BDOT10k,
@@ -88,4 +96,52 @@ describe('model PUM na prawdziwych budynkach', () => {
     expect(lepsze).toBeGreaterThan(0.1);
     expect(lepsze).toBeLessThan(0.4);
   });
+});
+
+describe('model powierzchni domów na prawdziwych domach', () => {
+  const domy = readFileSync(new URL('./dane/domy.csv', import.meta.url), 'utf8')
+    .trim()
+    .split('\n')
+    .slice(1)
+    .map((l) => l.split(';').map(Number) as [number, number, number, number, number]);
+
+  it('2000 nowych domów piętrowych: mediana błędu bliska zera, a typowy błąd taki, jaki podajemy', () => {
+    const b = domy.map(([n, rzut, obwod, m2]) => {
+      const netto = poOdsunieciu(rzut, obwod, MODEL.scianaZewnetrzna);
+      const w = powierzchnieBryly(
+        { rzut, netto, dlugosc: Math.sqrt(rzut), kondygnacje: n, lokale: 1 },
+        { zabudowa: 'jednorodzinna', podziemie: false, parterUslugowy: false },
+      );
+      return w.pum / m2 - 1;
+    });
+    const bezwzgledne = b.map(Math.abs);
+    console.log(
+      `domy: obciążenie ${(kwantyl(b, 0.5) * 100).toFixed(1)}%, typowy błąd ${(kwantyl(bezwzgledne, 0.5) * 100).toFixed(1)}%, 2/3 poniżej ${(kwantyl(bezwzgledne, 2 / 3) * 100).toFixed(1)}%`,
+    );
+    expect(domy).toHaveLength(DOKLADNOSC_DOMOW.budynkow);
+    expect(Math.abs(kwantyl(b, 0.5))).toBeLessThan(0.03);
+    expect(kwantyl(bezwzgledne, 0.5)).toBeLessThan(DOKLADNOSC_DOMOW.typowyBlad);
+    expect(kwantyl(bezwzgledne, 2 / 3)).toBeLessThan(DOKLADNOSC_DOMOW.dwieTrzecie);
+  });
+});
+
+describe('budynki użytkowe', () => {
+  it.each([
+    ['biurowa', 16.5, 40, 5],
+    ['handlowa', 22, 45, 1],
+    ['magazynowa', 48, 100, 1],
+  ] as const)(
+    '%s: udział powierzchni użytkowej mieści się w środkowej połowie polskich budynków',
+    (zabudowa, g, L, n) => {
+      const rzut = g * L;
+      const p = powierzchnieBryly(
+        { rzut, netto: poOdsunieciu(rzut, 2 * (g + L), MODEL.scianaZewnetrzna), dlugosc: L, kondygnacje: n },
+        { zabudowa, podziemie: false, parterUslugowy: false },
+      );
+      const [, q25, , q75] = WZORCE.uzytkowe[zabudowa].sprawnosc as [number, number, number, number, number];
+      console.log(`${zabudowa}: model ${(p.uslugi / p.calkowita).toFixed(3)}, w Polsce ${q25}–${q75}`);
+      expect(p.uslugi / p.calkowita).toBeGreaterThan(q25);
+      expect(p.uslugi / p.calkowita).toBeLessThan(q75);
+    },
+  );
 });

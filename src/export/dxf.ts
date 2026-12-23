@@ -155,6 +155,7 @@ export function dxf(a: Analiza, w: Wariant | undefined): Buffer {
       polilinia(p.manewrowa, 'JEZDNIE');
     }
     obszar(t.dojazdy, 'JEZDNIE');
+    for (const q of w.bryly) if (q.plac) polilinia(q.plac, 'JEZDNIE');
     obszar(t.dojscia, 'DOJSCIA');
     if (t.garaz) {
       obszar(t.garaz.obrys, 'GARAZ_PODZIEMNY', { z: -3.1 * t.garaz.poziomy, grubosc: 3.1 * t.garaz.poziomy });

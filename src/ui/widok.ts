@@ -343,7 +343,7 @@ function pokaz(d: Scena) {
 <div class="warianty" role="tablist" aria-label="Warianty zabudowy">${d.warianty
     .map(
       (v, i) =>
-        `<button role="tab" data-i="${i}" aria-selected="${i === 0}"><small>${esc(v.nazwa)}</small><strong>${pl(v.pum)} m²</strong> ${v.domy ? '' : 'PUM'}</button>`,
+        `<button role="tab" data-i="${i}" aria-selected="${i === 0}"><small>${esc(v.nazwa)}</small><strong>${pl(v.uzytkowa)} m²</strong> ${v.skrot === 'PUM' ? 'PUM' : ''}</button>`,
     )
     .join('')}</div>
 <div class="scena" id="scena">
@@ -423,15 +423,15 @@ function wariant(i: number) {
   const m = w.miejsca;
   const pola: [string, string, string][] = [
     [
-      w.domy ? 'Pow. użytkowa' : 'PUM',
-      `${pl(w.pum)} m²`,
-      w.uslugi ? `+ usługi ${pl(w.uslugi)} m²` : `z ${pl(w.calkowita)} m² całkowitej`,
+      w.skrot,
+      `${pl(w.uzytkowa)} m²`,
+      w.pum && w.uslugi ? `+ usługi ${pl(w.uslugi)} m²` : `z ${pl(w.calkowita)} m² całkowitej`,
     ],
-    [
-      w.domy ? 'Domy' : 'Mieszkania',
-      w.domy ? pl(w.mieszkania) : `ok. ${pl(w.mieszkania)}`,
-      w.domy ? '' : limit('Średnie').replace(/^/, 'śr. '),
-    ],
+    w.rodzaj === 'wielorodzinna'
+      ? ['Mieszkania', `ok. ${pl(w.mieszkania)}`, `śr. ${limit('Średnie')}`]
+      : w.mieszkania
+        ? ['Domy', pl(w.mieszkania), '']
+        : ['Budynki', pl(w.bryly.length), `zabudowa ${pl(w.zabudowa)}%`],
     ['Kondygnacje', pl(w.kondygnacje), `${pl(w.wysokosc, 1)} m wys.`],
     ['Miejsca postojowe', pl(m.podziemne || m.naziemne), m.podziemne ? `w garażu, ${m.poziomy} poz.` : 'na terenie'],
     ['Zieleń', `${pl(w.zielen)}%`, limit('Powierzchnia biologicznie')],

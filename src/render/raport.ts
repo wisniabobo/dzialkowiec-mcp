@@ -2,6 +2,7 @@ import type { Analiza } from '../analiza.js';
 import type { StanPlanistyczny } from '../data/plany.js';
 import type { Transakcja } from '../data/transakcje.js';
 import { POZA_ZASIEGIEM, type Zagrozenie } from '../data/zagrozenia.js';
+import { czyDomy, RODZAJE } from '../engine/rodzaje.js';
 import type { Wariant } from '../engine/typy.js';
 import { AKTY, STAN_PRAWNY } from '../law/zrodla.js';
 import { opisPlanu, proc, ZASTRZEZENIE } from '../tools/tekst.js';
@@ -73,15 +74,19 @@ export function raport(d: DaneRaportu): string {
   const w = c.warianty[0];
   const e = t.ewid[0];
   const id = t.nazwa;
-  const domy = c.zabudowa !== 'wielorodzinna';
+  const rodzaj = RODZAJE[c.zabudowa];
+  const domy = czyDomy(c.zabudowa);
+  const glowna = (x: Wariant) => (rodzaj.mieszkalny ? x.powierzchnie.pum : x.powierzchnie.uslugi);
   const data = new Date().toLocaleDateString('pl-PL', { day: 'numeric', month: 'long', year: 'numeric' });
   const problemy = zagrozenia.filter((z) => z.poziom !== 'ok');
   const czyste = zagrozenia.filter((z) => z.poziom === 'ok');
 
   const kafle: [string, string][] = w
     ? [
-        [domy ? 'Pow. użytkowa' : 'PUM', `${pl(w.powierzchnie.pum)} m²`],
-        [domy ? 'Domy' : 'Mieszkania', `${domy ? '' : 'ok. '}${w.mieszkania}`],
+        [rodzaj.skrot, `${pl(glowna(w))} m²`],
+        rodzaj.mieszkalny
+          ? [domy ? 'Domy' : 'Mieszkania', `${domy ? '' : 'ok. '}${w.mieszkania}`]
+          : ['Budynki', String(w.bryly.length)],
         ['Kondygnacje', String(w.bryly[0]?.kondygnacje ?? 0)],
         ['Miejsca postojowe', String(w.stanowiska.podziemne || w.stanowiska.naziemne)],
         ['Zieleń', proc(w.zielen)],
@@ -120,7 +125,7 @@ ${
 <p>Więcej nie da się zbudować, bo ogranicza to ${esc(w.ogranicza)}.</p>
 ${c.dzwignie.length ? `<h3>Co dałoby więcej powierzchni</h3><table><tbody>${c.dzwignie.map((x) => `<tr><td>${esc(x.zmiana)}</td><td class="l">+${pl(x.pum)} m²</td></tr>`).join('')}</tbody></table>` : ''}
 <h3>Porównanie wariantów</h3><div class="szeroka"><table><thead><tr><th></th>${c.warianty.map((x) => `<th class="l">${esc(x.nazwa)}</th>`).join('')}</tr></thead><tbody>
-${wiersz(domy ? 'Powierzchnia użytkowa' : 'PUM', (x) => `${pl(x.powierzchnie.pum)} m²`)}${wiersz(domy ? 'Domy' : 'Mieszkania', (x) => String(x.mieszkania))}${wiersz('Budynki × kondygnacje', (x) => `${x.bryly.length} × ${x.bryly[0]?.kondygnacje}`)}${wiersz('Powierzchnia całkowita', (x) => `${pl(x.powierzchnie.calkowita)} m²`)}${wiersz('Powierzchnia zabudowy', (x) => `${pl(x.powierzchnie.zabudowy)} m² (${proc(x.udzialZabudowy)})`)}${wiersz('Zieleń', (x) => proc(x.zielen))}${wiersz('Miejsca postojowe', (x) => (x.stanowiska.podziemne ? `${x.stanowiska.podziemne} w garażu` : `${x.stanowiska.naziemne} na terenie`))}${wiersz('Ogranicza', (x) => x.ogranicza)}
+${wiersz(rodzaj.skrot, (x) => `${pl(glowna(x))} m²`)}${rodzaj.mieszkalny ? wiersz(domy ? 'Domy' : 'Mieszkania', (x) => String(x.mieszkania)) : ''}${wiersz('Budynki × kondygnacje', (x) => `${x.bryly.length} × ${x.bryly[0]?.kondygnacje}`)}${wiersz('Powierzchnia całkowita', (x) => `${pl(x.powierzchnie.calkowita)} m²`)}${wiersz('Powierzchnia zabudowy', (x) => `${pl(x.powierzchnie.zabudowy)} m² (${proc(x.udzialZabudowy)})`)}${wiersz('Zieleń', (x) => proc(x.zielen))}${wiersz('Miejsca postojowe', (x) => (x.stanowiska.podziemne ? `${x.stanowiska.podziemne} w garażu` : `${x.stanowiska.naziemne} na terenie`))}${wiersz('Ogranicza', (x) => x.ogranicza)}
 </tbody></table></div>
 ${
   d.rzuty.length > 1
@@ -135,8 +140,8 @@ ${
 <tr><td>minus ściany zewnętrzne</td><td class="l">−${pl(w.powierzchnie.scianyZewnetrzne)} m²</td></tr>
 <tr><td>minus ${domy ? 'schody' : 'klatki, windy i wejścia'}</td><td class="l">−${pl(w.powierzchnie.komunikacja)} m²</td></tr>
 ${w.powierzchnie.pomocnicze ? `<tr><td>minus rowerownia i pomieszczenia techniczne</td><td class="l">−${pl(w.powierzchnie.pomocnicze)} m²</td></tr>` : ''}
-<tr><td>minus ściany wewnętrzne i szachty</td><td class="l">−${pl(w.powierzchnie.przegrody)} m²</td></tr>${w.powierzchnie.uslugi ? `<tr><td>minus lokale usługowe na parterze</td><td class="l">−${pl(w.powierzchnie.uslugi)} m²</td></tr>` : ''}
-<tr><th>${domy ? 'Powierzchnia użytkowa' : 'PUM'}</th><th class="l">${pl(w.powierzchnie.pum)} m²</th></tr></tbody></table>
+<tr><td>minus ściany wewnętrzne i szachty</td><td class="l">−${pl(w.powierzchnie.przegrody)} m²</td></tr>${w.powierzchnie.uslugi && rodzaj.mieszkalny ? `<tr><td>minus lokale usługowe na parterze</td><td class="l">−${pl(w.powierzchnie.uslugi)} m²</td></tr>` : ''}
+<tr><th>${rodzaj.skrot}</th><th class="l">${pl(glowna(w))} m²</th></tr></tbody></table>
 <h3>Sprawdzone przepisy</h3><table><tbody>${kontrole.map((k) => `<tr><td class="${znakKontroli[k.status]}">${k.status}</td><td>${esc(k.nazwa)}</td><td>${esc(k.opis)}</td><td><small>${esc(k.podstawa)}</small></td></tr>`).join('')}</tbody></table></section>`
     : ''
 }

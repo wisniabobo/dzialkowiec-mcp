@@ -67,6 +67,12 @@ export const ROWEROWNIA = 15;
 /** § 283: odległość między budynkami mieszkalnymi oraz od lasu [m]. */
 export const POZAR = { miedzyBudynkami: 8, odLasu: 12, odNiezabudowanej: 4 } as const;
 
+/**
+ * Hala produkcyjna lub magazynowa: 30 m od cudzego budynku mieszkalnego przy zabudowie ponad 1000 m² (§ 11 ust. 9)
+ * i 15 m od innych budynków przy obciążeniu ogniowym do 4000 MJ/m² (§ 283 ust. 1) [m].
+ */
+export const HALA = { odMieszkan: 30, odInnych: 15 } as const;
+
 /** Bok kwadratu, od którego zależy prawo do budowy przy granicy (§ 11 ust. 3 pkt 3 lit. a) [m]. */
 export const KWADRAT_WASKIEJ_DZIALKI = 16;
 
@@ -86,6 +92,7 @@ export const PODSTAWY = {
   naslonecznienie: przepis('WT', '§ 56'),
   rowerownia: przepis('WT', '§ 96'),
   pozar: przepis('WT', '§ 283–285'),
+  hala: przepis('WT', '§ 11 ust. 9'),
   las: przepis('WT', '§ 283 ust. 8'),
   drogaPubliczna: przepis('DROGI', 'art. 43'),
   schronienie: przepis('OCHRONA', 'art. 94'),

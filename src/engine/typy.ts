@@ -1,7 +1,8 @@
 import type { Dzialka } from '../geo/dzialka.js';
 import type { Obszar, Pierscien, Punkt } from '../geo/geometria.js';
 
-export type Zabudowa = 'wielorodzinna' | 'szeregowa' | 'blizniacza' | 'jednorodzinna';
+export type Zabudowa =
+  'wielorodzinna' | 'szeregowa' | 'blizniacza' | 'jednorodzinna' | 'biurowa' | 'handlowa' | 'magazynowa';
 export type Parkowanie = 'naziemne' | 'podziemne';
 
 /** Ustalenia planu miejscowego albo decyzji WZ. Brak wartości = narzędzie przyjmie przepis lub założenie. */
@@ -37,6 +38,8 @@ export interface Zalozenia {
   /** Wysokość kondygnacji brutto [m]. */
   wysokoscKondygnacji: number;
   parterUslugowy: boolean;
+  /** Najwięcej domów, ile ma stanąć na terenie; 1 = jeden dom, choćby działek było kilka. */
+  ileDomow?: number;
   /** Czy dołączyć wariant „ile da się legalnie upchnąć” (domyślnie tak). */
   maksymalny?: boolean;
 }
@@ -85,6 +88,8 @@ export interface Bryla {
   wysokoscKondygnacji: number;
   /** Obrys ostatniej kondygnacji, gdy jest cofnięta. */
   cofnieta?: Pierscien;
+  /** Plac manewrowy dla ciężarówek przy dokach. */
+  plac?: Pierscien;
   /** Dach obsadzony zielenią, liczony do powierzchni biologicznie czynnej. */
   zielonyDach?: boolean;
 }
@@ -120,6 +125,7 @@ export type Ograniczenie =
   | 'wysokość'
   | 'odległości od granic i sąsiadów'
   | 'minimalna działka na dom'
+  | 'podana liczba domów'
   | 'miejsca postojowe na terenie';
 
 export interface Stanowiska {

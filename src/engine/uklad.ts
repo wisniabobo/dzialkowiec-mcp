@@ -29,6 +29,15 @@ export interface Skrzydlo {
   grupa: number;
   /** Koniec, który zostaje na miejscu przy skracaniu: 0 = początek, 1 = koniec. */
   kotwica: 0 | 1;
+  /** Plac manewrowy przy hali: po której stronie dłuższej ściany (1 = za głębokością, −1 = przed) i jak głęboki. */
+  plac?: { strona: 1 | -1; glebokosc: number };
+}
+
+/** Plac przy dokach w tym samym układzie co rzut skrzydła. */
+export function rzutPlacu(s: Skrzydlo): Pierscien | undefined {
+  if (!s.plac) return undefined;
+  const y0 = s.plac.strona === 1 ? s.y + s.glebokosc : s.y - s.plac.glebokosc;
+  return prostokat(s.x, y0, s.x + s.dlugosc, y0 + s.plac.glebokosc).map((p) => obroc(p, s.kat, { x: s.x, y: s.y }));
 }
 
 export function rzutSkrzydla(s: Skrzydlo): Pierscien {
@@ -62,6 +71,8 @@ export interface OpcjePaskow {
   przesuniecie: number;
   /** Od którego końca liczyć i który koniec trzymać przy skracaniu. */
   kotwica: 0 | 1;
+  /** Plac manewrowy wzdłuż budynku i teren, w którym musi się zmieścić. */
+  plac?: { strona: 1 | -1; glebokosc: number; obszar: Obszar };
   /** Obszar dla ścian bez okien: szczyty mogą wejść w niego metr dalej niż elewacje z oknami. */
   slepySzczyt?: Obszar;
 }
@@ -70,12 +81,16 @@ export interface OpcjePaskow {
 export function paski(obszar: Obszar, o: OpcjePaskow): Skrzydlo[] {
   const q = obrocObszar(obszar, -o.kat);
   const slepy = o.slepySzczyt && obrocObszar(o.slepySzczyt, -o.kat);
+  const naPlac = o.plac && obrocObszar(o.plac.obszar, -o.kat);
+  const placPrzed = o.plac?.strona === -1 ? o.plac.glebokosc : 0;
   const b = ramkaObszaru(q);
   const wynik: Skrzydlo[] = [];
   let grupa = 0;
   for (let y = b.minY + o.przesuniecie; y + o.glebokosc <= b.maxY + 1e-6; y += o.glebokosc + o.odstep) {
     const dlaSlepych = slepy ? przedzialyPasa(slepy, y, o.glebokosc) : [];
-    for (const [a0, c0] of przedzialyPasa(q, y, o.glebokosc)) {
+    const pasPlacu =
+      naPlac && o.plac ? przedzialyPasa(naPlac, placPrzed ? y - placPrzed : y + o.glebokosc, o.plac.glebokosc) : null;
+    for (const [a0, c0] of wspolne(przedzialyPasa(q, y, o.glebokosc), pasPlacu)) {
       const s = dlaSlepych.find(([p, k]) => p <= a0 + 1e-6 && k >= c0 - 1e-6);
       const [a, c] = s ? [Math.max(s[0], a0 - 1), Math.min(s[1], c0 + 1)] : [a0, c0];
       const dostepne = c - a;
@@ -97,11 +112,20 @@ export function paski(obszar: Obszar, o: OpcjePaskow): Skrzydlo[] {
           glebokosc: o.glebokosc,
           grupa: grupa++,
           kotwica: o.kotwica,
+          ...(o.plac ? { plac: { strona: o.plac.strona, glebokosc: o.plac.glebokosc } } : {}),
         });
       }
     }
   }
   return wynik;
+}
+
+/** Części wspólne dwóch zbiorów przedziałów; `null` oznacza brak ograniczenia. */
+function wspolne(a: [number, number][], b: [number, number][] | null): [number, number][] {
+  if (!b) return a;
+  return a.flatMap(([p, k]) =>
+    b.map(([r, s]): [number, number] => [Math.max(p, r), Math.min(k, s)]).filter(([x, y]) => y > x),
+  );
 }
 
 /** Skrzydła wzdłuż krawędzi obszaru zabudowy: z nich powstają narożniki, podkowy i kwartały. */

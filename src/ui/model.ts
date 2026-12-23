@@ -272,6 +272,38 @@ export function otoczenie(s: Scena, k: Paleta): Group {
   return g;
 }
 
+/** Wygląd elewacji: rozstaw osi, szerokość i wysokość okna oraz jego środek nad podłogą [m]. */
+const ELEWACJE: Record<string, { os: number; szer: number; wys: number; srodek: number; balkony: boolean }> = {
+  wielorodzinna: { os: 3.3, szer: 1.5, wys: 1.45, srodek: 1.55, balkony: true },
+  szeregowa: { os: 3.25, szer: 1.8, wys: 1.5, srodek: 1.5, balkony: false },
+  blizniacza: { os: 3.6, szer: 1.8, wys: 1.5, srodek: 1.5, balkony: false },
+  jednorodzinna: { os: 3.6, szer: 1.9, wys: 1.5, srodek: 1.5, balkony: false },
+  biurowa: { os: 3, szer: 2.75, wys: 2.1, srodek: 1.75, balkony: false },
+  handlowa: { os: 6, szer: 5.4, wys: 3, srodek: 1.7, balkony: false },
+  magazynowa: { os: 1, szer: 0, wys: 0, srodek: 0, balkony: false },
+};
+
+/** Bramy dokowe co 5 m na ścianie, przy której leży plac manewrowy. */
+function bramy(hala: Linia, plac: Linia): Egzemplarz[] {
+  const wynik: Egzemplarz[] = [];
+  hala.forEach((p, i) => {
+    const e = hala[(i + 1) % hala.length] as XY;
+    const L = Math.hypot(e[0] - p[0], e[1] - p[1]);
+    const przyPlacu = [p, e].every((q) => plac.some((r) => Math.hypot(r[0] - q[0], r[1] - q[1]) < 0.5));
+    if (L < 15 || !przyPlacu) return;
+    const n: XY = [(e[1] - p[1]) / L, -(e[0] - p[0]) / L];
+    for (let k = 0; k < Math.floor((L - 4) / 5); k++) {
+      const t = (4.5 + k * 5) / L;
+      wynik.push({
+        p: [p[0] + (e[0] - p[0]) * t + n[0] * 0.06, 2.6, -(p[1] + (e[1] - p[1]) * t + n[1] * 0.06)],
+        kat: Math.atan2(e[1] - p[1], e[0] - p[0]),
+        skala: [3, 3, 0.14],
+      });
+    }
+  });
+  return wynik;
+}
+
 export interface ModelWariantu {
   grupa: Group;
   /** Bryły budynków: za nimi chowają się podpisy boków. */
@@ -336,6 +368,7 @@ export function modelWariantu(s: Scena, w: ScenaWariantu, k: Paleta): ModelWaria
 
   const mur = new MeshStandardMaterial({ color: k.bryla, roughness: 0.95 });
   const kreska = new LineBasicMaterial({ color: k.linia });
+  const styl = (ELEWACJE[w.rodzaj] ?? ELEWACJE.wielorodzinna) as (typeof ELEWACJE)[string];
   const stropy: number[] = [];
   const okna: Egzemplarz[] = [];
   const balkony: Egzemplarz[] = [];
@@ -359,20 +392,20 @@ export function modelWariantu(s: Scena, w: ScenaWariantu, k: Paleta): ModelWaria
         if (L < 4) return;
         const kat = Math.atan2(e[1] - p[1], e[0] - p[0]);
         const n: XY = [(e[1] - p[1]) / L, -(e[0] - p[0]) / L];
-        const osi = Math.max(1, Math.floor((L - 1) / 3.3));
+        const osi = styl.szer ? Math.max(1, Math.floor((L - 1) / styl.os)) : 0;
         for (let o = 0; o < osi; o++) {
           const t = (o + 0.5) / osi;
           const x = p[0] + (e[0] - p[0]) * t;
           const y = p[1] + (e[1] - p[1]) * t;
           // Balkony od stron, na które świeci słońce, w co drugiej osi.
-          const balkon = n[1] < 0.35 && o % 2 === 0 && L > 9 && cz.r === b.r;
+          const balkon = styl.balkony && n[1] < 0.35 && o % 2 === 0 && L > 9 && cz.r === b.r;
           for (let f = cz.od; f < cz.doo; f++) {
             const poziom = b.c + f * b.k;
-            const wys = balkon && f > 0 ? 2.15 : 1.45;
+            const wys = balkon && f > 0 ? 2.15 : styl.wys;
             okna.push({
-              p: [x + n[0] * 0.04, poziom + (balkon && f > 0 ? 1.12 : 1.55), -(y + n[1] * 0.04)],
+              p: [x + n[0] * 0.04, poziom + (balkon && f > 0 ? 1.12 : styl.srodek), -(y + n[1] * 0.04)],
               kat,
-              skala: [balkon ? 2.2 : 1.5, wys, 0.08],
+              skala: [balkon ? 2.2 : styl.szer, wys, 0.08],
             });
             if (balkon && f > 0) {
               balkony.push({ p: [x + n[0] * 0.72, poziom, -(y + n[1] * 0.72)], kat, skala: [3, 0.16, 1.4] });
@@ -382,6 +415,7 @@ export function modelWariantu(s: Scena, w: ScenaWariantu, k: Paleta): ModelWaria
         }
       });
     }
+    if (b.p) okna.push(...bramy(b.r, b.p));
     // Balustrada tarasu wokół cofniętej góry.
     if (b.g)
       b.r.forEach((p, i) => {
@@ -394,7 +428,7 @@ export function modelWariantu(s: Scena, w: ScenaWariantu, k: Paleta): ModelWaria
         });
       });
     if (b.z) g.add(plasko([b.r], b.h + 0.06, mata(k.trawa)));
-    if (!w.domy) {
+    if (w.rodzaj === 'wielorodzinna' || w.rodzaj === 'biurowa') {
       const x = b.r.reduce((a, v) => a + v[0], 0) / b.r.length;
       const y = b.r.reduce((a, v) => a + v[1], 0) / b.r.length;
       const [p, e] = najdluzsza(b.r);

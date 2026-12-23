@@ -94,6 +94,12 @@ export const AKTY = {
     dziennik: 'Dz.U. 2024 poz. 1116',
     url: eli(2024, 1116),
   },
+  KW: {
+    skrot: 'u.k.w.h.',
+    tytul: 'Ustawa z 6 lipca 1982 r. o księgach wieczystych i hipotece',
+    dziennik: 'Dz.U. 2026 poz. 1066',
+    url: eli(2026, 1066),
+  },
   OCHRONA: {
     skrot: 'ustawa o ochronie ludności',
     tytul: 'Ustawa z 5 grudnia 2024 r. o ochronie ludności i obronie cywilnej',

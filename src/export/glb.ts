@@ -82,7 +82,12 @@ export function glb(a: Analiza, w: Wariant | undefined): Buffer {
     b.bryla(
       'Jezdnie',
       'asfalt',
-      plaskie([...t.parkingi.map((p) => p.manewrowa), ...t.dojazdy, ...(t.garaz?.wjazd ? [t.garaz.wjazd] : [])]),
+      plaskie([
+        ...(w?.bryly ?? []).flatMap((q) => (q.plac ? [q.plac] : [])),
+        ...t.parkingi.map((p) => p.manewrowa),
+        ...t.dojazdy,
+        ...(t.garaz?.wjazd ? [t.garaz.wjazd] : []),
+      ]),
       0.02,
       0.02,
     );

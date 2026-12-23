@@ -1,5 +1,5 @@
 import type { Bok, Dzialka } from '../geo/dzialka.js';
-import { type Obszar, odsun, otoczLinie, pole, roznica, suma } from '../geo/geometria.js';
+import { type Obszar, odsun, otoczLinie, type Punkt, pole, roznica, suma } from '../geo/geometria.js';
 import * as WT from '../law/wt.js';
 import type { Otoczenie } from './typy.js';
 
@@ -11,7 +11,24 @@ export interface WarunkiObszaru {
   slepa?: boolean;
   /** Bez linii zabudowy w planie budynek może stać przy samej granicy z drogą (§ 11 ust. 7). */
   przyDrodze?: boolean;
+  /**
+   * Kierunek długiej osi wąskiej działki pod dom [rad]. Gdy nie mieści się na niej kwadrat 16 × 16 m,
+   * ściany bez okien wolno stawiać 1,5 m od granicy (§ 11 ust. 3 pkt 3 lit. a).
+   */
+  waska?: number;
+  /** Ile metrów od budynków na sąsiednich działkach; domyślnie 8 m (§ 283). */
+  odBudynkow?: { mieszkalne: number; inne: number };
 }
+
+/** Odległość ściany bez okien od bocznej granicy wąskiej działki [m]. */
+export const WASKA_ODLEGLOSC = 1.5;
+
+const rownolegly = (b: Bok, kat: number): boolean => {
+  const a = b.punkty[0] as Punkt;
+  const k = b.punkty.at(-1) as Punkt;
+  const r = Math.atan2(k.y - a.y, k.x - a.x) - kat;
+  return Math.abs(Math.sin(r)) < 0.34;
+};
 
 /** Odsunięcie od drogi, gdy plan nie podaje linii zabudowy: ostrożne założenie projektowe [m]. */
 export const DOMYSLNA_LINIA_ZABUDOWY = 5;
@@ -31,7 +48,9 @@ export function odsuniecie(b: Bok, w: WarunkiObszaru): { metry: number; powod: s
     case 'kolej':
       return { metry: 10, powod: 'u.t.k. art. 53 ust. 2' };
     default:
-      return { metry: zwykle, powod: WT.PODSTAWY.granica };
+      return w.waska !== undefined && rownolegly(b, w.waska)
+        ? { metry: WASKA_ODLEGLOSC, powod: WT.PODSTAWY.waskaDzialka }
+        : { metry: zwykle, powod: WT.PODSTAWY.granica };
   }
 }
 
@@ -40,7 +59,8 @@ export function obszarZabudowy(d: Dzialka, w: WarunkiObszaru, o: Otoczenie): Obs
   const wykluczone: Obszar = [];
   for (const b of d.boki) wykluczone.push(...otoczLinie(b.punkty, odsuniecie(b, w).metry));
   // Odległość pożarowa od budynków na sąsiednich działkach. Własnych do rozbiórki nie uwzględniamy.
-  for (const s of o.budynki) wykluczone.push(...odsun(s.rzut, WT.POZAR.miedzyBudynkami, false));
+  const od = w.odBudynkow ?? { mieszkalne: WT.POZAR.miedzyBudynkami, inne: WT.POZAR.miedzyBudynkami };
+  for (const s of o.budynki) wykluczone.push(...odsun(s.rzut, s.mieszkalny ? od.mieszkalne : od.inne, false));
   for (const r of o.drogi) wykluczone.push(...otoczLinie(r.linia, r.bufor));
   const wynik = roznica(d.obrys, suma(wykluczone));
   return wynik.filter((r) => pole([r]) > 1);

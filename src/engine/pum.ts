@@ -1,5 +1,6 @@
 import { type Obszar, obwod, pole } from '../geo/geometria.js';
 import * as WT from '../law/wt.js';
+import { czyUzytkowa } from './rodzaje.js';
 import type { Powierzchnie, Zabudowa } from './typy.js';
 
 /**
@@ -30,8 +31,8 @@ export const MODEL = {
   cofnietaOd: 7,
   cofniecie: 1.5,
   /** Schody wewnętrzne w domu, na kondygnację [m²]. */
-  schodyDomu: 4.5,
-  przegrodyDomu: 0.07,
+  schodyDomu: 3,
+  przegrodyDomu: 0.05,
 } as const;
 
 /** Rzut tak oszczędny jak w co czwartym polskim bloku: tylu z próbki ma tyle samo powierzchni lokali lub więcej. */
@@ -45,6 +46,7 @@ export const OSZCZEDNY = {
 
 /** Zmierzony błąd modelu na próbce prawdziwych bloków; pilnuje go test/kalibracja.test.ts. */
 export const DOKLADNOSC = { budynkow: 3000, typowyBlad: 0.07, dwieTrzecie: 0.12 } as const;
+export const DOKLADNOSC_DOMOW = { budynkow: 2000, typowyBlad: 0.09, dwieTrzecie: 0.14 } as const;
 
 const PUSTE: Powierzchnie = {
   zabudowy: 0,
@@ -108,7 +110,34 @@ export interface OpcjePum {
 }
 
 export function powierzchnieBryly(b: DaneBryly, o: OpcjePum): Powierzchnie {
-  return o.zabudowa === 'wielorodzinna' ? blok(b, o) : domy(b);
+  if (o.zabudowa === 'wielorodzinna') return blok(b, o);
+  return czyUzytkowa(o.zabudowa) ? uzytkowy(b, UZYTKOWE[o.zabudowa as keyof typeof UZYTKOWE]) : domy(b);
+}
+
+/** Powierzchnia, którą się sprzedaje albo wynajmuje: mieszkania razem z lokalami użytkowymi [m²]. */
+export const uzytkowa = (p: Pick<Powierzchnie, 'pum' | 'uslugi'>): number => p.pum + p.uslugi;
+
+/** Biurowce, sklepy i hale: klatki z windami i sanitariatami co tyle metrów oraz ściany wewnętrzne. */
+export const UZYTKOWE = {
+  biurowa: { coIle: 45, trzon: 45, hol: 25, przegrody: 0.04 },
+  handlowa: { coIle: 60, trzon: 0, hol: 25, przegrody: 0.05 },
+  magazynowa: { coIle: 100, trzon: 0, hol: 20, przegrody: 0.03 },
+} as const;
+
+function uzytkowy(b: DaneBryly, m: (typeof UZYTKOWE)[keyof typeof UZYTKOWE]): Powierzchnie {
+  const n = b.kondygnacje;
+  const czesci = Math.max(1, b.dlugosc / m.coIle);
+  const komunikacja = Math.min(b.netto * n * 0.5, czesci * (m.trzon * n + m.hol));
+  const netto = b.netto * n - komunikacja;
+  return {
+    ...PUSTE,
+    zabudowy: b.rzut,
+    calkowita: b.rzut * n,
+    scianyZewnetrzne: (b.rzut - b.netto) * n,
+    komunikacja,
+    przegrody: netto * m.przegrody,
+    uslugi: netto * (1 - m.przegrody),
+  };
 }
 
 function blok(b: DaneBryly, o: OpcjePum): Powierzchnie {

@@ -13,8 +13,17 @@ import { policzChlonnosc, type ZapytanieChlonnosci } from './engine/chlonnosc.js
 import type { Chlonnosc, Ustalenia, Zabudowa, Zalozenia } from './engine/typy.js';
 import { mieszkaniaWPowiecie } from './engine/wzorce.js';
 import { type Dzialka, doPuwg, dzialkaZObrysow, type Ksztalt, kompleksy, ksztalt, zPuwg } from './geo/dzialka.js';
-import { odleglosc, type Punkt, polePierscienia, punktWewnetrzny, wewnatrz } from './geo/geometria.js';
+import {
+  odleglosc,
+  type Punkt,
+  pole,
+  polePierscienia,
+  przeciecie,
+  punktWewnetrzny,
+  wewnatrz,
+} from './geo/geometria.js';
 import { naPuwg, wPolsce, zPuwg92 } from './geo/puwg.js';
+import { przepis } from './law/zrodla.js';
 
 export interface Teren {
   ewid: DzialkaEwid[];
@@ -376,7 +385,29 @@ export function policz(t: Teren, p: ParametryChlonnosci, zrodloLimitow?: string)
     dlugosc: t.dlugosc,
     rynek: mieszkaniaWPowiecie(t.ewid[0]?.id),
   };
-  return analizy.set(id, { id, teren: t, parametry: p, wynik: policzChlonnosc(z), zrodloLimitow, pozostale: [] });
+  const wynik = policzChlonnosc(z);
+  const naKilku = budynekNaKilkuDzialkach(t, wynik);
+  if (naKilku) wynik.uwagi.push(naKilku);
+  return analizy.set(id, { id, teren: t, parametry: p, wynik, zrodloLimitow, pozostale: [] });
+}
+
+/** Dom albo blok postawiony na granicy dwóch działek: wolno, ale najpierw trzeba uporządkować własność. */
+function budynekNaKilkuDzialkach(t: Teren, c: Chlonnosc): string | undefined {
+  if (t.ewid.length < 2) return undefined;
+  for (const b of c.warianty[0]?.bryly ?? []) {
+    const pod = t.ewid.filter(
+      (e) =>
+        pole(
+          przeciecie(
+            [b.rzut],
+            e.obrysy.map((o) => o.map((p) => zPuwg(t.dzialka, p))),
+          ),
+        ) > 1,
+    );
+    if (pod.length > 1)
+      return `Budynek stoi na ${pod.length} działkach naraz (${skrocDzialki(pod.map((e) => e.id))}). To dozwolone, gdy tworzą jedną działkę budowlaną. Jeśli mają osobne księgi wieczyste, przed wnioskiem o pozwolenie połącz je w jedną nieruchomość (${przepis('KW', 'art. 21')}), inaczej od granicy między nimi trzeba zachować odległości jak od sąsiada.`;
+  }
+  return undefined;
 }
 
 /** Limity ze strefy planu ogólnego: przydatne, gdy nie ma planu miejscowego ani decyzji WZ. */

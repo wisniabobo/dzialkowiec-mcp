@@ -1,5 +1,6 @@
 import type { Analiza } from '../analiza.js';
-import type { Wariant } from '../engine/typy.js';
+import { RODZAJE } from '../engine/rodzaje.js';
+import type { Wariant, Zabudowa } from '../engine/typy.js';
 import type { Obszar, Pierscien, Punkt } from '../geo/geometria.js';
 import { dokladnosc, ZASTRZEZENIE } from '../tools/tekst.js';
 
@@ -13,7 +14,10 @@ export type Linia = XY[];
 export interface ScenaWariantu {
   id: string;
   nazwa: string;
-  domy: boolean;
+  rodzaj: Zabudowa;
+  /** Nazwa głównej powierzchni i jej wielkość: PUM, powierzchnia użytkowa domów albo najmu. */
+  skrot: string;
+  uzytkowa: number;
   pum: number;
   uslugi: number;
   mieszkania: number;
@@ -27,8 +31,8 @@ export interface ScenaWariantu {
   ogranicza: string;
   chwyty: { co: string; podstawa: string; haczyk: string }[];
   kontrole: { nazwa: string; status: 's' | 'u' | 'n'; opis: string; podstawa: string }[];
-  /** Budynki: rzut, liczba kondygnacji, wysokość, poziom parteru, wysokość kondygnacji, cofnięta góra, zielony dach. */
-  bryly: { r: Linia; n: number; h: number; c: number; k: number; g?: Linia; z?: 1 }[];
+  /** Budynki: rzut, liczba kondygnacji, wysokość, poziom parteru, wysokość kondygnacji, cofnięta góra, zielony dach, plac przy dokach. */
+  bryly: { r: Linia; n: number; h: number; c: number; k: number; g?: Linia; z?: 1; p?: Linia }[];
   stanowiska: Linia[];
   jezdnie: Linia[];
   chodniki: Linia[];
@@ -71,12 +75,14 @@ const xy = (p: Punkt): XY => [z(p.x), z(p.y)];
 const pierscien = (r: Pierscien): Linia => r.map(xy);
 const obszar = (o: Obszar): Linia[] => o.map(pierscien);
 
-function wariant(w: Wariant, domy: boolean): ScenaWariantu {
+function wariant(w: Wariant, rodzaj: Zabudowa): ScenaWariantu {
   const p = w.powierzchnie;
   return {
     id: w.id,
     nazwa: w.nazwa,
-    domy,
+    rodzaj,
+    skrot: RODZAJE[rodzaj].skrot,
+    uzytkowa: Math.round(RODZAJE[rodzaj].mieszkalny ? p.pum : p.uslugi),
     pum: Math.round(p.pum),
     uslugi: Math.round(p.uslugi),
     mieszkania: w.mieszkania,
@@ -108,9 +114,14 @@ function wariant(w: Wariant, domy: boolean): ScenaWariantu {
       k: z(b.wysokoscKondygnacji),
       ...(b.cofnieta ? { g: pierscien(b.cofnieta) } : {}),
       ...(b.zielonyDach ? { z: 1 as const } : {}),
+      ...(b.plac ? { p: pierscien(b.plac) } : {}),
     })),
     stanowiska: w.teren.parkingi.flatMap((g) => g.stanowiska.map(pierscien)),
-    jezdnie: [...w.teren.parkingi.map((g) => pierscien(g.manewrowa)), ...obszar(w.teren.dojazdy)],
+    jezdnie: [
+      ...w.teren.parkingi.map((g) => pierscien(g.manewrowa)),
+      ...obszar(w.teren.dojazdy),
+      ...w.bryly.flatMap((b) => (b.plac ? [pierscien(b.plac)] : [])),
+    ],
     chodniki: obszar(w.teren.dojscia),
     plac: w.teren.placZabaw && pierscien(w.teren.placZabaw),
     rekreacja: w.teren.rekreacja && pierscien(w.teren.rekreacja),
@@ -158,8 +169,8 @@ export function zbudujScene(a: Analiza): Scena {
     parametry: c.parametry.map((p) => ({ nazwa: p.nazwa, tekst: p.tekst, zrodlo: p.pochodzenie })),
     dzwignie: c.dzwignie,
     uwagi: c.uwagi,
-    warianty: c.warianty.map((w) => wariant(w, c.zabudowa !== 'wielorodzinna')),
+    warianty: c.warianty.map((w) => wariant(w, c.zabudowa)),
     zastrzezenie: ZASTRZEZENIE,
-    dokladnosc: dokladnosc(c.zabudowa !== 'wielorodzinna'),
+    dokladnosc: dokladnosc(c.zabudowa),
   };
 }
