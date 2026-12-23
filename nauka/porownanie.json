@@ -1,0 +1,9 @@
+{
+  "blokow": 403,
+  "odpadly": {
+    "działka nie odpowiada jednej inwestycji": 66,
+    "powiat nie udostępnia obrysu budynku": 25,
+    "budynek stoi na kilku działkach": 71,
+    "działki nie ma już w ewidencji": 78
+  }
+}
