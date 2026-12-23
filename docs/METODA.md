@@ -74,7 +74,7 @@ Porównanie z prawdziwymi budynkami. Narzędzie dostaje działkę i limity, któ
 | dwie trzecie wyników | do 16% |
 | w granicach 10% / 20% | 52% / 77% |
 | przesunięcie | +3,4% |
-| największe pomyłki | −40% i +59% |
+| największe pomyłki | −43% i +59% |
 
 Działki nie są wybrane. Zostały z 403 bloków z kompletem danych, po odrzuceniu tych, których działki już nie ma w ewidencji (78), które stoją na kilku działkach (71) albo na terenie całego osiedla (66), i tych bez obrysu (25). Większość jest z Krakowa i Lublina, bo tylko niektóre powiaty publikują dane, które da się połączyć. Wszystkie wyniki: [nauka/porownanie.csv](../nauka/porownanie.csv).
 

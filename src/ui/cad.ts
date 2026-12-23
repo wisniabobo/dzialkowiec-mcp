@@ -286,3 +286,56 @@ export class PodgladCad {
     this.el.replaceChildren();
   }
 }
+
+const esc = (s: string) =>
+  s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c] as string);
+
+export interface OpcjePanelu {
+  /** Bez tej funkcji panel nie ma przycisku „Pobierz DXF”. */
+  pobierz?: (stan: HTMLOutputElement) => void;
+  /** Kiedy kółko myszy ma przybliżać rysunek, a nie przewijać stronę. */
+  kolko?: (e: WheelEvent) => boolean;
+}
+
+/** Podgląd z przyciskami i listą warstw: taki sam w rozmowie, w raporcie i na stronie. */
+export function panelCad(el: HTMLElement, r: RysunekCad, o: OpcjePanelu = {}): PodgladCad {
+  const uzyte = r.warstwy.filter((w) => r.elementy.some((e) => e.w === w.nazwa));
+  el.innerHTML = `<div class="cad-pole"></div>
+<div class="cad-pasek"><button class="przycisk" data-cad="mierz" aria-pressed="false">Zmierz</button><button class="przycisk" data-cad="plus" aria-label="Przybliż">+</button><button class="przycisk" data-cad="minus" aria-label="Oddal">−</button><button class="przycisk" data-cad="calosc">Całość</button>${o.pobierz ? '<button class="przycisk" data-cad="pobierz">Pobierz DXF</button>' : ''}<output></output></div>
+<details class="cad-warstwy"><summary>Warstwy</summary>${uzyte
+    .map(
+      (w) =>
+        `<label><input type="checkbox" value="${esc(w.nazwa)}"${w.ukryta ? '' : ' checked'}><i style="background:${kolorAci(w.kolor)}"></i>${esc(w.opis ?? w.nazwa)}</label>`,
+    )
+    .join('')}</details>`;
+  const p = new PodgladCad(el.querySelector('.cad-pole') as HTMLElement, { ...r, warstwy: uzyte });
+  const stan = el.querySelector('output') as HTMLOutputElement;
+  p.stan = (t) => {
+    stan.textContent = t;
+  };
+  for (const i of el.querySelectorAll<HTMLInputElement>('.cad-warstwy input'))
+    i.onchange = () => p.pokaz(i.value, i.checked);
+  p.svg.addEventListener(
+    'wheel',
+    (e) => {
+      if (o.kolko && !o.kolko(e)) return;
+      e.preventDefault();
+      p.zbliz(Math.exp(e.deltaY * 0.0022), { x: e.clientX, y: e.clientY });
+    },
+    { passive: false },
+  );
+  for (const b of el.querySelectorAll<HTMLButtonElement>('[data-cad]'))
+    b.onclick = () => {
+      const co = b.dataset.cad;
+      if (co === 'plus') p.zbliz(0.7);
+      else if (co === 'minus') p.zbliz(1 / 0.7);
+      else if (co === 'calosc') p.dopasuj();
+      else if (co === 'pobierz') o.pobierz?.(stan);
+      else {
+        const w = b.getAttribute('aria-pressed') !== 'true';
+        b.setAttribute('aria-pressed', String(w));
+        p.zmierz(w);
+      }
+    };
+  return p;
+}

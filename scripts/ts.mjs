@@ -21,6 +21,7 @@ await build({
   format: 'esm',
   logLevel: 'warning',
   plugins: [daneZnakow],
+  external: ['esbuild'],
   banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
 });
 process.argv = [process.argv[0], resolve(skrypt), ...argumenty];

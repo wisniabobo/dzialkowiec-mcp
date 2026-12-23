@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Podgląd DXF bez AutoCAD-a – Działkowiec</title>
+<meta name="description" content="Otwórz rysunek DXF w przeglądarce: warstwy, przybliżanie i mierzenie. Plik nie opuszcza Twojego komputera.">
+<link rel="icon" href="ikona.svg" type="image/svg+xml">
+<link rel="stylesheet" href="zasoby/kroje.css">
+<link rel="stylesheet" href="zasoby/widok.css">
+<link rel="stylesheet" href="strona.css">
+</head>
+<body class="strona-cad">
+<header class="gora">
+  <a class="znak" href="./"><img src="ikona.svg" alt="" width="30" height="30">Działkowiec</a>
+  <nav aria-label="Strona"><a href="./">Strona główna</a><a href="https://github.com/wisniabobo/dzialkowiec-mcp/blob/main/docs/CAD.md">Darmowe programy CAD</a></nav>
+</header>
+<main id="tresc">
+  <h1>Podgląd DXF</h1>
+  <p class="lid">Przeciągnij tu plik DXF albo wybierz go z dysku. Rysunek zostaje na Twoim komputerze, nic nie jest wysyłane.</p>
+  <p class="guziki"><label class="guzik glowny">Wybierz plik<input id="plik" type="file" accept=".dxf" hidden></label><button class="guzik" id="przyklad" type="button">Otwórz przykład</button></p>
+  <div id="pole" class="pole-cad"><p class="stan" id="stan-cad" role="status">Brak rysunku</p></div>
+  <p class="drobne">Plik DWG zapisz najpierw jako DXF. Kółko myszy przybliża, przeciąganie przesuwa, „Zmierz” łapie narożniki.</p>
+</main>
+<script src="cad.js" type="module"></script>
+</body>
+</html>

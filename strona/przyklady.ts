@@ -14,7 +14,7 @@ import { type Scena, scenaWyniku, zbudujScene } from '../src/render/scena.js';
 /** Prawdziwe bloki: wynik z porównania, a na nim obrys budynku, który tam stoi. */
 const STOJACE: Record<string, string> = {
   'krakow-zakret': '126102_9.0042.796',
-  'krakow-lagiewniki': '126104_9.0019.31/69',
+  'krakow-dwa-bloki': '126104_9.0019.31/69',
 };
 /** Niezabudowane tereny z limitami przyjętymi do przykładu. */
 const TERENY: Record<string, { dzialka: string } & ParametryChlonnosci> = {
@@ -24,9 +24,10 @@ const TERENY: Record<string, { dzialka: string } & ParametryChlonnosci> = {
     ustalenia: { intensywnosc: 0.6, zabudowa: 0.3, wysokosc: 9.5, zielen: 0.45, miejscNaMieszkanie: 2 },
   },
   'dom-na-dwoch-dzialkach': {
-    dzialka: '',
+    // Każda z osobna jest za wąska: 7 i 11 m.
+    dzialka: '141804_5.0037.105/4, 141804_5.0037.105/2',
     zabudowa: 'jednorodzinna',
-    ustalenia: { zabudowa: 0.3, wysokosc: 9.5, zielen: 0.5 },
+    ustalenia: { zabudowa: 0.35, wysokosc: 9.5, zielen: 0.4 },
     zalozenia: { ileDomow: 1 },
   },
   biurowiec: {
@@ -83,7 +84,7 @@ for (const [nazwa, dzialka] of Object.entries(STOJACE).filter(([n]) => chce(n)))
   s.stoi = w.stoi.map((r) => ({ r: r.map((q) => [z(q.x), z(q.y)]), n: p.blok.n, h: 1 + 3 * p.blok.n }));
   zapisz(nazwa, s);
 }
-for (const [nazwa, { dzialka, ...parametry }] of Object.entries(TERENY).filter(([n, v]) => chce(n) && v.dzialka)) {
+for (const [nazwa, { dzialka, ...parametry }] of Object.entries(TERENY).filter(([n]) => chce(n))) {
   const a = policz(await teren(dzialka), parametry);
   zapisz(nazwa, zbudujScene(a));
 }

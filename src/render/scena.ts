@@ -1,7 +1,7 @@
 import type { Analiza } from '../analiza.js';
 import { RODZAJE } from '../engine/rodzaje.js';
 import type { Chlonnosc, Otoczenie, Wariant, Zabudowa } from '../engine/typy.js';
-import type { Obszar, Pierscien, Punkt } from '../geo/geometria.js';
+import { type Obszar, type Pierscien, type Punkt, punktWewnetrzny } from '../geo/geometria.js';
 import { dokladnosc, zastrzezenie } from '../tools/tekst.js';
 
 /**
@@ -33,9 +33,9 @@ export interface ScenaWariantu {
   kontrole: { nazwa: string; status: 's' | 'u' | 'n'; opis: string; podstawa: string }[];
   /**
    * Budynki: rzut, liczba kondygnacji, wysokość, poziom parteru, wysokość kondygnacji, cofnięta góra, zielony dach,
-   * plac przy dokach, numery ścian bez okien.
+   * plac przy dokach, numery ścian bez okien, miejsce na podpis wewnątrz rzutu.
    */
-  bryly: { r: Linia; n: number; h: number; c: number; k: number; g?: Linia; z?: 1; p?: Linia; s?: number[] }[];
+  bryly: { r: Linia; n: number; h: number; c: number; k: number; g?: Linia; z?: 1; p?: Linia; s?: number[]; o?: XY }[];
   stanowiska: Linia[];
   jezdnie: Linia[];
   chodniki: Linia[];
@@ -123,6 +123,7 @@ function wariant(w: Wariant, rodzaj: Zabudowa): ScenaWariantu {
       ...(b.zielonyDach ? { z: 1 as const } : {}),
       ...(b.plac ? { p: pierscien(b.plac) } : {}),
       ...(b.slepe ? { s: [...b.slepe] } : {}),
+      o: xy(punktWewnetrzny([b.rzut])),
     })),
     stanowiska: w.teren.parkingi.flatMap((g) => g.stanowiska.map(pierscien)),
     jezdnie: [

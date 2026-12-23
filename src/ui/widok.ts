@@ -22,7 +22,7 @@ import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { dxfKoncepcji } from '../cad/geodezja.js';
 import { rysunekZeSceny } from '../cad/rysunek.js';
 import type { Scena, ScenaWariantu } from '../render/scena.js';
-import { kolorAci, PodgladCad } from './cad.js';
+import { type PodgladCad, panelCad } from './cad.js';
 import { CIEMNA, JASNA, type ModelWariantu, modelWariantu, otoczenie, type Paleta, stojacy, zwolnij } from './model.js';
 
 declare global {
@@ -180,7 +180,7 @@ class Widok {
     this.odswiez();
   }
 
-  /** Widok z ukosa od południowej strony, w poprzek dłuższej osi działki. */
+  /** Widok z ukosa w poprzek dłuższej osi działki, od strony oświetlonej wczesnym popołudniem (południowy zachód). */
   perspektywa() {
     const p = this.d.obrys.flat();
     let os = { dl: 0, x: 1, y: 0 };
@@ -193,7 +193,8 @@ class Widok {
     const wydluzona = os.dl > 1.45 * (Math.max(...poprzek) - Math.min(...poprzek));
     let az = -0.42;
     if (wydluzona) {
-      const [nx, ny] = os.x > 0 ? [os.y, -os.x] : [-os.y, os.x];
+      const kuSloncu = os.y * -0.54 - os.x * -0.66 > 0;
+      const [nx, ny] = kuSloncu ? [os.y, -os.x] : [-os.y, os.x];
       az = Math.atan2(nx, -ny) - 0.3;
     }
     const el = 0.6;
@@ -272,8 +273,8 @@ class Widok {
       if (b.m > this.promien * 0.22)
         dodaj(`${b.id} ${pl(b.m, 1)} m`, new Vector3(b.p[0] + b.n[0] * 3, 0.2, -(b.p[1] + b.n[1] * 3)));
     for (const b of w.bryly) {
-      const x = b.r.reduce((s, v) => s + v[0], 0) / b.r.length;
-      const y = b.r.reduce((s, v) => s + v[1], 0) / b.r.length;
+      const srodek = (i: 0 | 1) => b.r.reduce((s, v) => s + v[i], 0) / b.r.length;
+      const [x, y] = b.o ?? [srodek(0), srodek(1)];
       dodaj(rzymska(b.n), new Vector3(x, b.h + 3, -y), 'kond');
     }
     this.odswiez();
@@ -470,47 +471,9 @@ function pokazCad(wlacz: boolean) {
   const roza = document.getElementById('roza');
   if (roza && wlacz) roza.style.transform = 'none';
   if (!wlacz || !scena) return;
-  const r = rysunekZeSceny(scena, wybrany);
-  const uzyte = r.warstwy.filter((w) => r.elementy.some((e) => e.w === w.nazwa));
-  plansza.innerHTML = `<div class="cad-pole"></div>
-<div class="cad-pasek"><button class="przycisk" data-cad="mierz" aria-pressed="false">Zmierz</button><button class="przycisk" data-cad="plus" aria-label="Przybliż">+</button><button class="przycisk" data-cad="minus" aria-label="Oddal">−</button><button class="przycisk" data-cad="calosc">Całość</button><button class="przycisk" data-cad="pobierz">Pobierz DXF</button><output></output></div>
-<details class="cad-warstwy"><summary>Warstwy</summary>${uzyte
-    .map(
-      (w) =>
-        `<label><input type="checkbox" value="${w.nazwa}"${w.ukryta ? '' : ' checked'}><i style="background:${kolorAci(w.kolor)}"></i>${esc(w.opis ?? w.nazwa)}</label>`,
-    )
-    .join('')}</details>`;
-  const p = new PodgladCad(plansza.querySelector('.cad-pole') as HTMLElement, { ...r, warstwy: uzyte });
-  rysunekCad = p;
-  const stan = plansza.querySelector('output') as HTMLOutputElement;
-  p.stan = (t) => {
-    stan.textContent = t;
-  };
-  plansza.querySelectorAll<HTMLInputElement>('.cad-warstwy input').forEach((i) => {
-    i.onchange = () => p.pokaz(i.value, i.checked);
-  });
-  p.svg.addEventListener(
-    'wheel',
-    (e) => {
-      if (!e.ctrlKey && !e.metaKey && !document.fullscreenElement && arkusz.dataset.tryb !== 'fullscreen') return;
-      e.preventDefault();
-      p.zbliz(Math.exp(e.deltaY * 0.0022), { x: e.clientX, y: e.clientY });
-    },
-    { passive: false },
-  );
-  plansza.querySelectorAll<HTMLButtonElement>('[data-cad]').forEach((b) => {
-    b.onclick = () => {
-      const co = b.dataset.cad;
-      if (co === 'plus') p.zbliz(0.7);
-      else if (co === 'minus') p.zbliz(1 / 0.7);
-      else if (co === 'calosc') p.dopasuj();
-      else if (co === 'pobierz') void pobierzDxf(stan);
-      else {
-        const w = b.getAttribute('aria-pressed') !== 'true';
-        b.setAttribute('aria-pressed', String(w));
-        p.zmierz(w);
-      }
-    };
+  rysunekCad = panelCad(plansza, rysunekZeSceny(scena, wybrany), {
+    pobierz: (stan) => void pobierzDxf(stan),
+    kolko: (e) => e.ctrlKey || e.metaKey || !!document.fullscreenElement || arkusz.dataset.tryb === 'fullscreen',
   });
 }
 

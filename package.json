@@ -66,7 +66,8 @@
     "check": "npm run typecheck && npm run lint && npm test",
     "prepare": "node scripts/build.mjs",
     "porownanie": "node scripts/ts.mjs nauka/5-porownanie.ts",
-    "przyklad": "node scripts/ts.mjs nauka/6-przyklad.ts"
+    "przyklad": "node scripts/ts.mjs nauka/6-przyklad.ts",
+    "strona": "node scripts/build.mjs && node scripts/ts.mjs strona/buduj.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",

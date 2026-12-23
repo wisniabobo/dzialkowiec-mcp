@@ -70,7 +70,7 @@ export function rysunekZeSceny(s: Scena, numer = 0): RysunekCad {
       if (b.g) linia('BUDYNKI', b.g, { z: dach, h: b.h - dach });
       for (let i = 1; i <= b.n; i++)
         linia('KONDYGNACJE', i === b.n && b.g ? b.g : b.r, { z: i === b.n ? b.h : b.c + i * b.k });
-      tekst(srodek(b.r), `${b.n} kond., ${liczba(b.h)} m`, 1.4);
+      tekst(b.o ?? srodek(b.r), `${b.n} kond., ${liczba(b.h)} m`, 1.4);
     }
     linie('MIEJSCA_POSTOJOWE', w.stanowiska);
     linie('JEZDNIE', w.jezdnie);

@@ -134,6 +134,7 @@ input {
   line-height: 1.25;
 }
 .warianty strong {
+  white-space: nowrap;
   font:
     600 21px / 1.15 "Barlow Condensed",
     Barlow,
@@ -552,8 +553,21 @@ details > summary {
     border-left: 0;
     border-top: 1px solid var(--linia);
   }
+  .warianty {
+    grid-auto-flow: row;
+    grid-template-columns: repeat(2, 1fr);
+  }
   .warianty button {
     padding-inline: 9px;
+  }
+  .warianty button:nth-child(odd) {
+    border-left: 0;
+  }
+  .warianty button:nth-child(n + 3) {
+    border-top: 1px solid var(--linia);
+  }
+  .warianty button:only-child {
+    grid-column: 1 / -1;
   }
   .dzien {
     flex-direction: column;

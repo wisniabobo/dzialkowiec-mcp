@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Działkowiec: co da się zbudować na tej działce</title>
+<meta name="description" content="Darmowe narzędzie dla Claude, ChatGPT i Gemini. Sprawdza plan i zagrożenia polskiej działki, układa budynek zgodny z przepisami, liczy PUM i pokazuje go w 3D.">
+<link rel="canonical" href="https://wisniabobo.github.io/dzialkowiec-mcp/">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Co da się zbudować na tej działce?">
+<meta property="og:description" content="Plan, zagrożenia, PUM i model 3D w rozmowie z asystentem. Za darmo, z otwartym kodem. Sprawdzone na {{DZIALEK}} prawdziwych blokach.">
+<meta property="og:image" content="https://wisniabobo.github.io/dzialkowiec-mcp/obrazy/karta.png">
+<meta property="og:locale" content="pl_PL">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="ikona.svg" type="image/svg+xml">
+<link rel="stylesheet" href="zasoby/kroje.css">
+<link rel="stylesheet" href="strona.css">
+</head>
+<body>
+<a class="pomin" href="#tresc">Przejdź do treści</a>
+<header class="gora">
+  <a class="znak" href="./"><img src="ikona.svg" alt="" width="30" height="30">Działkowiec</a>
+  <nav aria-label="Na tej stronie">
+    <a href="#przyklady">Przykłady</a>
+    <a href="#dokladnosc">Dokładność</a>
+    <a href="#kroki">Jak liczy</a>
+    <a href="#instalacja">Instalacja</a>
+    <a href="cad.html">Podgląd DXF</a>
+    <a href="https://github.com/wisniabobo/dzialkowiec-mcp">GitHub</a>
+  </nav>
+</header>
+
+<main id="tresc">
+<section class="wstep">
+  <h1>Co da się zbudować na tej działce?</h1>
+  <p class="lid">Podajesz numer działki w rozmowie z Claude, ChatGPT albo Gemini. Działkowiec sprawdza plan, zagrożenia i przepisy, sam układa budynek, liczy PUM i pokazuje go w 3D. Jest darmowy i ma otwarty kod.</p>
+  <p class="guziki"><a class="guzik glowny" href="#instalacja">Zainstaluj</a><a class="guzik" href="przyklad.pdf">Zobacz przykład w PDF</a></p>
+</section>
+
+<section class="arkusz" id="przyklady" aria-labelledby="t-przyklady">
+  <h2 id="t-przyklady">Prawdziwe działki, policzone budynki</h2>
+  <div class="podglad">
+    <div class="wybor" role="tablist" aria-label="Przykłady">{{KARTY}}</div>
+    <div class="ekran" role="tabpanel" aria-live="polite">
+      <iframe id="model" title="Model 3D przykładu" src="przyklady/{{PIERWSZY}}.html#obrot" allow="fullscreen" loading="eager"></iframe>
+      <p id="opis-modelu">{{PIERWSZY_OPIS}}</p>
+    </div>
+  </div>
+</section>
+
+<section class="arkusz" id="dokladnosc" aria-labelledby="t-dokladnosc">
+  <h2 id="t-dokladnosc">Jak często się myli</h2>
+  <p>Policzyliśmy {{DZIALEK}} działki, na których stoją prawdziwe bloki, i porównaliśmy PUM z tym, co zbudowano. Działek nie wybieraliśmy: to wszystkie, dla których polskie rejestry podają komplet danych.</p>
+  <dl class="liczby">{{LICZBY}}</dl>
+  <figure>
+    <div class="wykres" id="wykres">{{HISTOGRAM}}<output id="dymek" hidden></output></div>
+    <figcaption>Liczba działek w każdym przedziale różnicy między PUM policzonym a prawdziwym.</figcaption>
+  </figure>
+  <details><summary>Pokaż wszystkie wyniki w tabeli</summary><div class="przewijana">{{TABELA}}</div></details>
+  <p>Osobna próba, <a href="przyklad.pdf">od uchwały do PUM</a>, jest w pliku PDF: 21 bloków policzonych z zapisów planu, który obowiązywał przed budową. Pokazujemy też wyniki chybione i powód.</p>
+</section>
+
+<section class="arkusz" id="kroki" aria-labelledby="t-kroki">
+  <h2 id="t-kroki">Od numeru działki do PUM</h2>
+  <ol class="kroki">{{KROKI}}</ol>
+  <p>Każda liczba w odpowiedzi ma źródło: plan, przepis z numerem paragrafu, rejestr albo założenie. Gdy urzędowy serwer milczy, widać „brak danych”, a nie domysł. Szczegóły są w <a href="https://github.com/wisniabobo/dzialkowiec-mcp/blob/main/docs/METODA.md">opisie metody</a>.</p>
+</section>
+
+<section class="arkusz" aria-labelledby="t-pytania">
+  <h2 id="t-pytania">Zapytaj po swojemu</h2>
+  <ul class="pytania">
+    <li>Sprawdź działkę 142106_2.0015.1686/7. Czy jest coś, co przekreśla budowę?</li>
+    <li>Kupuję działki 6509–6518 w tym obrębie. Ile mieszkań zmieści się na wszystkich razem?</li>
+    <li>Mam dwie wąskie działki obok siebie. Czy postawię na nich jeden dom?</li>
+    <li>Przeczytaj uchwałę i policz wariant z garażem podziemnym oraz taki, który wyciska z planu maksimum.</li>
+    <li>Architekt przysłał koncepcję w DXF. Sprawdź, czy trzyma się przepisów i ile ma PUM.</li>
+    <li>Zrób raport PDF dla wspólnika, bez wzmianki o AI.</li>
+  </ul>
+</section>
+
+<section class="arkusz" id="instalacja" aria-labelledby="t-instalacja">
+  <h2 id="t-instalacja">Instalacja</h2>
+  <div class="zakladki" role="tablist" aria-label="Program">
+    <button role="tab" aria-selected="true" aria-controls="i-claude">Claude na komputerze</button>
+    <button role="tab" aria-selected="false" aria-controls="i-code">Claude Code</button>
+    <button role="tab" aria-selected="false" aria-controls="i-gemini">Gemini CLI</button>
+    <button role="tab" aria-selected="false" aria-controls="i-chatgpt">ChatGPT</button>
+    <button role="tab" aria-selected="false" aria-controls="i-inne">Inne</button>
+  </div>
+  <div role="tabpanel" id="i-claude">
+    <ol>
+      <li>Pobierz <a href="https://github.com/wisniabobo/dzialkowiec-mcp/releases/latest/download/dzialkowiec-mcp.mcpb">dzialkowiec-mcp.mcpb</a>.</li>
+      <li>Kliknij plik dwa razy i potwierdź instalację.</li>
+      <li>W nowej rozmowie napisz: „Sprawdź działkę” i numer.</li>
+    </ol>
+    <p>Niczego więcej nie trzeba, także Node.js.</p>
+  </div>
+  <div role="tabpanel" id="i-code" hidden><pre><code>claude mcp add --transport stdio --scope user dzialkowiec -- npx -y https://github.com/wisniabobo/dzialkowiec-mcp/releases/latest/download/dzialkowiec-mcp.tgz</code></pre><p>Potrzebny jest Node.js 20 albo nowszy.</p></div>
+  <div role="tabpanel" id="i-gemini" hidden><pre><code>gemini mcp add -s user dzialkowiec npx -y https://github.com/wisniabobo/dzialkowiec-mcp/releases/latest/download/dzialkowiec-mcp.tgz</code></pre><p>Potrzebny jest Node.js 20 albo nowszy. Na kontach bezpłatnych miejsce Gemini CLI zajął Antigravity CLI: tam zacznij od <code>agy mcp add dzialkowiec -- npx -y</code> i tego samego adresu.</p></div>
+  <div role="tabpanel" id="i-chatgpt" hidden><p>Własne serwery MCP działają w ChatGPT na stronie, w planach Business, Enterprise i Edu. Serwer z Twojego komputera łączy się przez tunel OpenAI, bez wystawiania go do internetu. <a href="https://github.com/wisniabobo/dzialkowiec-mcp/blob/main/docs/POLACZENIE.md#chatgpt">Instrukcja krok po kroku</a>.</p></div>
+  <div role="tabpanel" id="i-inne" hidden><p>VS Code, Cursor i inne programy czytają plik JSON z listą serwerów. Claude w przeglądarce i na telefonie łączy się z własnym serwerem. <a href="https://github.com/wisniabobo/dzialkowiec-mcp/blob/main/docs/POLACZENIE.md">Wszystkie sposoby</a>.</p></div>
+</section>
+
+<section class="arkusz" aria-labelledby="t-koszt">
+  <h2 id="t-koszt">Ile to kosztuje i co jest potrzebne</h2>
+  <table>
+    <tbody>
+      <tr><th scope="row">Działkowiec</th><td>0 zł. Licencja MIT, można go używać w firmie i zmieniać.</td></tr>
+      <tr><th scope="row">Dane o działkach</th><td>0 zł. Publiczne rejestry, bez kont i kluczy.</td></tr>
+      <tr><th scope="row">Asystent AI</th><td>Twój, według jego cennika. Działkowiec nic do niego nie dolicza.</td></tr>
+      <tr><th scope="row">Komputer</th><td>Windows, macOS albo Linux i internet.</td></tr>
+      <tr><th scope="row">AutoCAD</th><td>Niepotrzebny. Rysunek otworzysz w rozmowie, w <a href="cad.html">przeglądarce</a> albo w darmowym LibreCAD.</td></tr>
+    </tbody>
+  </table>
+</section>
+
+<section class="arkusz" aria-labelledby="t-nauka">
+  <h2 id="t-nauka">Na czym się uczył</h2>
+  <p>Na polskich danych, bo polskie są przepisy i polskie budynki. To nie sieć neuronowa, tylko parametry policzone z rejestrów, które <a href="https://github.com/wisniabobo/dzialkowiec-mcp/blob/main/src/engine/wzorce.json">każdy może przeczytać</a>.</p>
+  <dl class="liczby">{{NAUKA}}</dl>
+  <p>Skrypty, które pobierają dane i liczą wszystko od nowa, są w <a href="https://github.com/wisniabobo/dzialkowiec-mcp/tree/main/nauka">repozytorium</a>.</p>
+</section>
+
+<section class="arkusz" aria-labelledby="t-granice">
+  <h2 id="t-granice">Czego nie zrobi za Ciebie</h2>
+  <ul>
+    <li>Nie zajrzy do księgi wieczystej. Własność, hipotekę i służebności sprawdź sam.</li>
+    <li>Nie zbada gruntu i nie wie, czy gestor sieci ma wolną moc.</li>
+    <li>Nie zobaczy linii zabudowy, jeśli jest tylko na rysunku planu. Trzeba ją podać.</li>
+    <li>Nie zastąpi architekta. To wstępna koncepcja: mówi, czy warto iść dalej i o co pytać.</li>
+  </ul>
+</section>
+</main>
+
+<footer class="stopa">
+  <p>Kod: <a href="https://github.com/wisniabobo/dzialkowiec-mcp">GitHub</a>, licencja MIT. Zły wynik? <a href="https://github.com/wisniabobo/dzialkowiec-mcp/issues/new?template=zly-wynik.yml">Zgłoś działkę</a>.</p>
+  <p>Dane w przykładach: ewidencja gruntów i budynków, Rejestr Cen Nieruchomości (GUGiK, starostwa), © <a href="https://www.openstreetmap.org/copyright">współtwórcy OpenStreetMap</a>. Stan na 23.12.2026.</p>
+</footer>
+<script src="strona.js" type="module"></script>
+</body>
+</html>

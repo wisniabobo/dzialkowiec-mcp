@@ -1,0 +1,481 @@
+:root {
+  --papier: #fff;
+  --tlo: #f1f3f2;
+  --tusz: #15191c;
+  --szary: #56616a;
+  --linia: #c9d0d6;
+  --rama: #15191c;
+  --czerwien: #b3172a;
+  --slupek: #3f6f9f;
+  --pole: #f7f9f5;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --papier: #0f2a42;
+    --tlo: #0b2135;
+    --tusz: #eaf3f9;
+    --szary: #a9c2d5;
+    --linia: #2c4f6d;
+    --rama: #7fa6c4;
+    --czerwien: #ff9a9d;
+    --slupek: #7fb2de;
+    --pole: #12324d;
+  }
+}
+* {
+  box-sizing: border-box;
+}
+html {
+  scroll-behavior: smooth;
+  scroll-padding-top: 16px;
+}
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}
+body {
+  margin: 0;
+  background: var(--tlo);
+  color: var(--tusz);
+  font:
+    400 17px / 1.55 Barlow,
+    "Segoe UI",
+    sans-serif;
+  counter-reset: arkusz;
+}
+a {
+  color: var(--czerwien);
+  text-underline-offset: 0.18em;
+}
+:focus-visible {
+  outline: 2px solid var(--czerwien);
+  outline-offset: 2px;
+}
+.pomin {
+  position: absolute;
+  left: -999px;
+}
+.pomin:focus {
+  left: 12px;
+  top: 12px;
+  background: var(--papier);
+  padding: 8px 12px;
+}
+.gora,
+main,
+.stopa {
+  width: min(1120px, 100% - 32px);
+  margin-inline: auto;
+}
+.gora {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 28px;
+  padding: 16px 0;
+}
+.gora nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  font-size: 16px;
+}
+.gora nav a {
+  color: inherit;
+  text-decoration: none;
+}
+.gora nav a:hover {
+  text-decoration: underline;
+}
+.znak {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font:
+    600 23px / 1 "Barlow Condensed",
+    Barlow,
+    sans-serif;
+  color: inherit;
+  text-decoration: none;
+}
+h1,
+h2 {
+  font-family: "Barlow Condensed", Barlow, sans-serif;
+  font-weight: 600;
+  line-height: 1.08;
+  text-wrap: balance;
+}
+.wstep {
+  padding: 40px 0 34px;
+}
+.wstep h1 {
+  font-size: clamp(38px, 7vw, 72px);
+  margin: 0 0 18px;
+  letter-spacing: -0.005em;
+}
+.lid {
+  font-size: clamp(18px, 2.1vw, 21px);
+  max-width: 40em;
+  margin: 0 0 24px;
+}
+.guziki {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 0;
+}
+.guzik {
+  display: inline-block;
+  font: 500 17px / 1 Barlow, sans-serif;
+  padding: 13px 20px;
+  border: 1.5px solid var(--rama);
+  background: none;
+  color: inherit;
+  text-decoration: none;
+  cursor: pointer;
+}
+.guzik:hover {
+  background: var(--papier);
+}
+.guzik.glowny {
+  background: var(--tusz);
+  color: var(--papier);
+}
+.guzik.glowny:hover {
+  background: var(--czerwien);
+  border-color: var(--czerwien);
+}
+.arkusz {
+  counter-increment: arkusz;
+  position: relative;
+  background: var(--papier);
+  border: 1.5px solid var(--rama);
+  padding: clamp(18px, 3.4vw, 36px) clamp(16px, 3.6vw, 40px) 54px;
+  margin: 0 0 28px;
+}
+/* Tabelka rysunkowa w rogu, jak na arkuszu projektu. */
+.arkusz::after {
+  content: "Arkusz " counter(arkusz);
+  position: absolute;
+  right: -1.5px;
+  bottom: -1.5px;
+  border: 1.5px solid var(--rama);
+  padding: 4px 12px;
+  font-size: 13.5px;
+  color: var(--szary);
+}
+.arkusz h2 {
+  font-size: clamp(27px, 3.6vw, 38px);
+  margin: 0 0 14px;
+}
+.arkusz > p {
+  max-width: 44em;
+}
+.podglad {
+  display: grid;
+  grid-template-columns: 232px minmax(0, 1fr);
+  gap: 20px;
+}
+.wybor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.karta {
+  display: grid;
+  grid-template-columns: 74px 1fr;
+  gap: 10px;
+  align-items: center;
+  text-align: left;
+  font: inherit;
+  font-size: 15.5px;
+  line-height: 1.25;
+  color: inherit;
+  background: none;
+  border: 1px solid var(--linia);
+  padding: 6px;
+  cursor: pointer;
+}
+.karta img {
+  width: 74px;
+  height: 58px;
+  object-fit: contain;
+  background: #fff;
+}
+.karta small {
+  display: block;
+  color: var(--szary);
+  font-size: 14px;
+}
+.karta:hover {
+  border-color: var(--rama);
+}
+.karta[aria-selected="true"] {
+  border: 2px solid var(--rama);
+  padding: 5px;
+}
+.ekran iframe {
+  display: block;
+  width: 100%;
+  height: 900px;
+  border: 1px solid var(--linia);
+  background: #fff;
+}
+.ekran p {
+  margin: 10px 0 0;
+}
+.liczby {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  border-block: 1.5px solid var(--rama);
+  margin: 22px 0;
+}
+.liczby div {
+  display: flex;
+  flex-direction: column;
+  padding: 10px 14px 12px 0;
+}
+.liczby dt {
+  order: 2;
+  font-size: 15px;
+  line-height: 1.3;
+  color: var(--szary);
+}
+.liczby dd {
+  margin: 0;
+  font:
+    600 33px / 1.15 "Barlow Condensed",
+    Barlow,
+    sans-serif;
+}
+figure {
+  margin: 0 0 12px;
+}
+figcaption,
+.drobne {
+  font-size: 15px;
+  color: var(--szary);
+}
+.wykres {
+  position: relative;
+}
+.wykres svg {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.wykres rect.pole {
+  fill: transparent;
+}
+.wykres .slupek {
+  fill: var(--slupek);
+}
+.wykres g:hover .slupek,
+.wykres g:focus .slupek {
+  fill: var(--czerwien);
+}
+.wykres g:focus {
+  outline: none;
+}
+.wykres text {
+  fill: var(--szary);
+  font: 14px Barlow, sans-serif;
+}
+.wykres text.ile {
+  fill: var(--tusz);
+  font-weight: 600;
+}
+.wykres path {
+  stroke: var(--linia);
+}
+.wykres path.os {
+  stroke: var(--rama);
+}
+#dymek {
+  position: absolute;
+  transform: translate(-50%, -100%);
+  background: var(--tusz);
+  color: var(--papier);
+  padding: 6px 10px;
+  font-size: 15px;
+  line-height: 1.3;
+  max-width: 260px;
+  pointer-events: none;
+}
+summary {
+  cursor: pointer;
+  padding: 6px 0;
+}
+.przewijana {
+  overflow: auto;
+  max-height: 420px;
+  border-block: 1px solid var(--linia);
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+th,
+td {
+  text-align: left;
+  vertical-align: top;
+  padding: 8px 14px 8px 0;
+  border-bottom: 1px solid var(--linia);
+}
+th[scope="row"] {
+  font-weight: 600;
+  width: 11em;
+}
+.przewijana th {
+  position: sticky;
+  top: 0;
+  background: var(--papier);
+}
+.przewijana td + td,
+.przewijana th + th {
+  text-align: right;
+}
+.kroki {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 16px;
+  list-style: none;
+  padding: 0;
+  margin: 22px 0;
+  counter-reset: krok;
+}
+.kroki li {
+  counter-increment: krok;
+  font-size: 15px;
+  line-height: 1.4;
+}
+.kroki img,
+.kroki svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #fff;
+  margin-bottom: 10px;
+}
+.kroki b {
+  display: block;
+  font-size: 17px;
+}
+.kroki b::before {
+  content: counter(krok) ". ";
+}
+.pytania {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 0 40px;
+}
+.pytania li {
+  border-top: 1px solid var(--linia);
+  padding: 13px 0;
+  font-size: 18px;
+  line-height: 1.4;
+}
+.zakladki {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  border-bottom: 1.5px solid var(--rama);
+  margin-bottom: 18px;
+}
+.zakladki button {
+  font: 500 16px / 1 Barlow, sans-serif;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-bottom: 4px solid transparent;
+  padding: 11px 16px 9px 0;
+  margin-right: 12px;
+  cursor: pointer;
+}
+.zakladki button[aria-selected="true"] {
+  border-bottom-color: var(--czerwien);
+}
+pre {
+  position: relative;
+  background: var(--pole);
+  border: 1px solid var(--linia);
+  padding: 14px 104px 14px 14px;
+  overflow: auto;
+  font-size: 14.5px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+pre button {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  font: 500 14px / 1 Barlow, sans-serif;
+  padding: 8px 11px;
+  background: var(--papier);
+  color: inherit;
+  border: 1px solid var(--rama);
+  cursor: pointer;
+}
+.stopa {
+  padding: 6px 0 44px;
+  font-size: 15px;
+  color: var(--szary);
+}
+.stopa p {
+  margin: 0 0 6px;
+}
+.strona-cad h1 {
+  font-size: clamp(32px, 5vw, 50px);
+  margin: 22px 0 10px;
+}
+.pole-cad {
+  position: relative;
+  height: min(72vh, 700px);
+  margin: 22px 0 12px;
+  background: #1a2025;
+  color: #e8edf1;
+}
+.pole-cad.nad {
+  outline: 3px dashed var(--czerwien);
+  outline-offset: -10px;
+}
+.pole-cad .stan {
+  color: #c3cad0;
+}
+@media (max-width: 900px) {
+  .podglad {
+    grid-template-columns: 1fr;
+  }
+  .wybor {
+    flex-direction: row;
+    overflow-x: auto;
+    padding-bottom: 6px;
+  }
+  .karta {
+    flex: 0 0 210px;
+  }
+  .kroki {
+    grid-template-columns: repeat(3, 1fr);
+  }
+}
+@media (max-width: 560px) {
+  body {
+    font-size: 16px;
+  }
+  .wykres text {
+    font-size: 29px;
+  }
+  .wykres .skala {
+    display: none;
+  }
+  .kroki {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
