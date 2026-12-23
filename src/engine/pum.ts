@@ -1,4 +1,4 @@
-import { type Obszar, odsun, pole } from '../geo/geometria.js';
+import { type Obszar, obwod, pole } from '../geo/geometria.js';
 import * as WT from '../law/wt.js';
 import type { Powierzchnie, Zabudowa } from './typy.js';
 
@@ -6,27 +6,45 @@ import type { Powierzchnie, Zabudowa } from './typy.js';
  * Model powierzchni liczony z geometrii rzutu, bez jednego „magicznego” wskaźnika.
  * PUM = powierzchnia całkowita minus ściany zewnętrzne, komunikacja, pomieszczenia
  * pomocnicze oraz ściany wewnętrzne i szachty.
+ *
+ * Parametry dopasowano do prawdziwych polskich bloków: sumę powierzchni lokali z Rejestru Cen
+ * Nieruchomości porównano z obrysem i liczbą kondygnacji z BDOT10k (docs/METODA.md, test/kalibracja.test.ts).
  */
 export const MODEL = {
   /** Grubość ściany zewnętrznej z ociepleniem [m]. */
-  scianaZewnetrzna: 0.45,
+  scianaZewnetrzna: 0.43,
   /** Jedna klatka na tyle metrów długości budynku. */
   metryNaKlatke: 18,
   /** Klatka, winda i hol na kondygnacji [m²]. */
   trzonZWinda: 30,
   trzonBezWindy: 19,
-  trzonWysoki: 42,
+  trzonWysoki: 55,
   /** Wejście i wiatrołap na parterze, na klatkę [m²]. */
-  wejscie: 10,
+  wejscie: 7,
   /** Pomieszczenia techniczne: udział powierzchni całkowitej i minimum [m²]. */
-  techniczneUdzial: 0.015,
+  techniczneUdzial: 0.01,
   techniczneMin: 12,
   /** Ściany międzylokalowe, działowe i szachty jako udział powierzchni netto. */
-  przegrody: 0.09,
+  przegrody: 0.075,
+  /** Od tylu kondygnacji ostatnia jest zwykle cofnięta; w danych ma ok. 3/4 powierzchni typowego piętra. */
+  cofnietaOd: 7,
+  cofniecie: 1.5,
   /** Schody wewnętrzne w domu, na kondygnację [m²]. */
   schodyDomu: 4.5,
   przegrodyDomu: 0.07,
 } as const;
+
+/** Rzut tak oszczędny jak w co czwartym polskim bloku: tylu z próbki ma tyle samo powierzchni lokali lub więcej. */
+export const OSZCZEDNY = {
+  metryNaKlatke: 20,
+  trzonZWinda: 28,
+  trzonBezWindy: 18,
+  trzonWysoki: 50,
+  przegrody: 0.055,
+} as const;
+
+/** Zmierzony błąd modelu na próbce prawdziwych bloków; pilnuje go test/kalibracja.test.ts. */
+export const DOKLADNOSC = { budynkow: 3000, typowyBlad: 0.07, dwieTrzecie: 0.12 } as const;
 
 const PUSTE: Powierzchnie = {
   zabudowy: 0,
@@ -47,18 +65,46 @@ export interface DaneBryly {
   dlugosc: number;
   kondygnacje: number;
   lokale?: number;
+  /** Ostatnia kondygnacja, gdy jest cofnięta: powierzchnia po obrysie i po odjęciu ścian [m²]. */
+  ostatnia?: { rzut: number; netto: number };
 }
 
-export function daneBryly(rzut: Obszar, glebokosc: number, kondygnacje: number, lokale?: number): DaneBryly {
+export function daneBryly(
+  rzut: Obszar,
+  glebokosc: number,
+  kondygnacje: number,
+  opcje: { lokale?: number; cofnieta?: boolean } = {},
+): DaneBryly {
   const p = pole(rzut);
-  return { rzut: p, netto: pole(odsun(rzut, -MODEL.scianaZewnetrzna)), dlugosc: p / glebokosc, kondygnacje, lokale };
+  const o = rzut.reduce((s, r) => s + obwod(r), 0);
+  const gora = opcje.cofnieta ? poOdsunieciu(p, o, MODEL.cofniecie) : 0;
+  return {
+    rzut: p,
+    netto: poOdsunieciu(p, o, MODEL.scianaZewnetrzna),
+    dlugosc: p / glebokosc,
+    kondygnacje,
+    lokale: opcje.lokale,
+    ostatnia: gora
+      ? { rzut: gora, netto: poOdsunieciu(gora, o - 8 * MODEL.cofniecie, MODEL.scianaZewnetrzna) }
+      : undefined,
+  };
 }
+
+/** Pole po cofnięciu wszystkich ścian o `m`. Dla rzutów z kątami prostymi to wzór dokładny, a jest tysiąc razy szybszy. */
+export const poOdsunieciu = (pole: number, obwod: number, m: number): number =>
+  Math.max(0, pole - m * obwod + 4 * m * m);
+
+/** Ile klatek ma budynek; do rysunku liczba całkowita, do powierzchni ułamek, żeby wynik nie skakał. */
+export const liczbaKlatek = (dlugosc: number, oszczedny = false): number =>
+  Math.max(1, dlugosc / (oszczedny ? OSZCZEDNY : MODEL).metryNaKlatke);
 
 export interface OpcjePum {
   zabudowa: Zabudowa;
   /** Kondygnacja podziemna przejmuje rowerownię i pomieszczenia techniczne. */
   podziemie: boolean;
   parterUslugowy: boolean;
+  /** Oszczędny rzut wariantu maksymalnego. */
+  oszczedny?: boolean;
 }
 
 export function powierzchnieBryly(b: DaneBryly, o: OpcjePum): Powierzchnie {
@@ -67,25 +113,28 @@ export function powierzchnieBryly(b: DaneBryly, o: OpcjePum): Powierzchnie {
 
 function blok(b: DaneBryly, o: OpcjePum): Powierzchnie {
   const n = b.kondygnacje;
-  const calkowita = b.rzut * n;
-  const klatki = Math.max(1, Math.round(b.dlugosc / MODEL.metryNaKlatke));
-  const trzon = n > 9 ? MODEL.trzonWysoki : WT.czyWinda(n) ? MODEL.trzonZWinda : MODEL.trzonBezWindy;
+  const gora = b.ostatnia ?? b;
+  const calkowita = b.rzut * (n - 1) + (n > 1 ? gora.rzut : b.rzut);
+  const m = o.oszczedny ? OSZCZEDNY : MODEL;
+  const klatki = liczbaKlatek(b.dlugosc, o.oszczedny);
+  const trzon = n > 9 ? m.trzonWysoki : WT.czyWinda(n) ? m.trzonZWinda : m.trzonBezWindy;
   const komunikacja = klatki * (trzon * n + MODEL.wejscie);
   const pomocnicze = o.podziemie
     ? 0
     : WT.ROWEROWNIA + Math.max(MODEL.techniczneMin, MODEL.techniczneUdzial * calkowita);
   const parterNetto = Math.max(0, b.netto - klatki * (trzon + MODEL.wejscie) - pomocnicze);
-  const pietraNetto = Math.max(0, b.netto - klatki * trzon) * (n - 1);
-  const uslugi = o.parterUslugowy ? parterNetto * (1 - MODEL.przegrody) : 0;
+  const pietraNetto =
+    Math.max(0, b.netto - klatki * trzon) * Math.max(0, n - 2) + (n > 1 ? Math.max(0, gora.netto - klatki * trzon) : 0);
+  const uslugi = o.parterUslugowy ? parterNetto * (1 - m.przegrody) : 0;
   const mieszkalneNetto = pietraNetto + (o.parterUslugowy ? 0 : parterNetto);
-  const pum = mieszkalneNetto * (1 - MODEL.przegrody);
+  const pum = mieszkalneNetto * (1 - m.przegrody);
   return {
     zabudowy: b.rzut,
     calkowita,
-    scianyZewnetrzne: (b.rzut - b.netto) * n,
+    scianyZewnetrzne: (b.rzut - b.netto) * (n - 1) + (n > 1 ? gora.rzut - gora.netto : b.rzut - b.netto),
     komunikacja,
     pomocnicze,
-    przegrody: (mieszkalneNetto + (o.parterUslugowy ? parterNetto : 0)) * MODEL.przegrody,
+    przegrody: (mieszkalneNetto + (o.parterUslugowy ? parterNetto : 0)) * m.przegrody,
     uslugi,
     pum,
   };
