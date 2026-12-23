@@ -31,7 +31,7 @@ Radzi sobie z jedną działką, dziesięcioma naraz i całym obrębem, z wąskim
 
 <img src="docs/obrazy/porownanie.png" width="760" alt="Po lewej blok, który stoi w Krakowie: 7228 m² PUM. Po prawej budynek policzony przez narzędzie: 6933 m² PUM, tak samo skręcony wzdłuż granicy.">
 
-Lewy budynek stoi w Krakowie. Prawy ułożyło narzędzie, które dostało samą działkę i limity. Tak samo policzyliśmy **163 działki** z prawdziwymi blokami:
+Lewy budynek stoi w Krakowie. Prawy ułożyło narzędzie, które dostało samą działkę i limity, jakie ten blok wykorzystał. Tak samo policzyliśmy **163 działki** z prawdziwymi blokami:
 
 | | |
 | --- | --- |

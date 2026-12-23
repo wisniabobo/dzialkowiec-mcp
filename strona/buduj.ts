@@ -53,7 +53,7 @@ const PRZYKLADY: { plik: string; nazwa: string; pod: string; opis: (s: Scena) =>
     nazwa: 'Blok w zakręcie',
     pod: 'Kraków, z nałożonym prawdziwym',
     opis: (s) =>
-      `Kraków, działka ${s.tytul}. Stoi tu blok, który ma ${pl(prawdziwe(s))} m² PUM. Narzędzie, nie znając go, policzyło ${pl(glowny(s))} m² i samo skręciło budynek wzdłuż granicy. Włącz <b>Co naprawdę stoi</b>, żeby nałożyć prawdziwy.`,
+      `Kraków, działka ${s.tytul}. Stoi tu blok, który ma ${pl(prawdziwe(s))} m² PUM. Narzędzie dostało samą działkę i limity, które ten blok wykorzystał. Policzyło ${pl(glowny(s))} m² i samo skręciło budynek wzdłuż granicy. Włącz <b>Co naprawdę stoi</b>, żeby nałożyć prawdziwy. Dzisiejszy plan, z 2019 r., dopuszcza tu już tylko 13 m wysokości, więc <a href="sprawdz.html#126102_9.0042.796">sprawdzenie tej działki</a> pokaże mniejszy budynek.`,
   },
   {
     plik: 'krakow-dwa-bloki',
