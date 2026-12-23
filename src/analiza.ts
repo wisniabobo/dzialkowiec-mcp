@@ -95,15 +95,33 @@ export async function odszukaj(zapytanie: string): Promise<Trafienie> {
     const o = await jakObreb();
     if (o) return o;
   }
-  const adresy = await sprobuj(znajdzAdres(q.replace(/\bul\.? /i, '')));
+  const adresy = await sprobuj(znajdzAdres(q));
   const naj = adresy.ok ? adresy.dane[0] : undefined;
-  if (naj) return zPunktu(naj.punkt, `adres ${naj.opis}`);
+  if (naj && adresy.ok) {
+    // „Dawidy 12” jest w kilku gminach. Bez pytania sprawdzilibyśmy cudzą działkę.
+    const bezKodu = (s: string) => s.replace(/,? \d{2}-\d{3}$/, '');
+    const inne = adresy.dane.filter(
+      (a) =>
+        bezKodu(a.opis) === bezKodu(naj.opis) && Math.hypot(a.punkt.x - naj.punkt.x, a.punkt.y - naj.punkt.y) > 800,
+    );
+    if (!inne.length) return zPunktu(naj.punkt, `adres ${naj.opis}`);
+    const dzialki = await Promise.all([naj, ...inne].slice(0, 8).map((a) => sprobuj(dzialkaWPunkcie(a.punkt))));
+    const kandydaci = dzialki.flatMap((d) => (d.ok && d.dane ? [d.dane] : []));
+    if (kandydaci.length === 1) return zPunktu(naj.punkt, `adres ${naj.opis}`);
+    if (kandydaci.length)
+      return {
+        kandydaci,
+        opis: `adres „${bezKodu(naj.opis)}” jest w ${kandydaci.length} miejscowościach o tej nazwie`,
+      };
+  }
   const o = ulica ? await jakObreb() : null;
   if (o) return o;
   if (!adresy.ok) throw new BladZrodla('Wyszukiwanie', adresy.blad, 503);
   throw new BladZrodla(
     'Wyszukiwanie',
-    `nie znaleziono „${q.slice(0, 80)}”. Podaj identyfikator działki (np. 141201_1.0001.6509), obręb z numerem albo adres z numerem domu`,
+    ulica
+      ? `rejestr adresów nie zna „${q.slice(0, 80)}”. Sprawdź numer domu, bo rejestr ma tylko dokładne, np. 10/16 zamiast 10. Pewniejszy jest identyfikator działki, np. 141201_1.0001.6509: znajdziesz go na geoportal.gov.pl po kliknięciu w działkę`
+      : `nie znaleziono „${q.slice(0, 80)}”. Podaj identyfikator działki (np. 141201_1.0001.6509), obręb z numerem albo adres z numerem domu`,
     404,
   );
 }

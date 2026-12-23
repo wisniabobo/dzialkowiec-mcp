@@ -234,11 +234,14 @@ export async function badajDzialke(q: string, wyslij: (c: CzescBadania) => void)
       ogolny: p.mpzp.jest === false ? (A.limityZPlanuOgolnego(p) ?? undefined) : undefined,
       proponowana: proponowana(t, p),
     });
-    if (p.mpzp.jest !== false && (p.mpzp.jest || p.mpzp.rysunek))
-      wyslij({
-        c: 'limity',
-        ...(await czytajLimity(p.mpzp.symbol, uchwaly)),
-      });
+    if (p.mpzp.jest !== false && (p.mpzp.jest || p.mpzp.rysunek)) {
+      const l = await czytajLimity(p.mpzp.symbol, uchwaly);
+      // Bez rysunku na stronie nie ma skąd odczytać symbolu, więc mówimy, gdzie go szukać.
+      if (l.stan === 'brak' && l.powod === 'symbol' && !(rys?.ok && rys.dane))
+        l.opis =
+          'Urząd nie podaje symbolu terenu ani rysunku, który dałoby się tu pokazać. Znajdź działkę w serwisie mapowym gminy albo poproś w urzędzie o wypis i wyrys z planu, a potem wpisz symbol.';
+      wyslij({ c: 'limity', ...l });
+    }
   };
   await Promise.all([
     plan(),

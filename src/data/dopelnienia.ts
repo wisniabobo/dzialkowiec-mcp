@@ -91,6 +91,12 @@ for (const K of [Map, WeakMap]) {
     return this.get(k);
   });
 }
+for (const nazwa of ['transfer', 'transferToFixedLength'])
+  doloz(ArrayBuffer.prototype, nazwa, function (this: ArrayBuffer, dlugosc = this.byteLength) {
+    const kopia = new ArrayBuffer(dlugosc);
+    new Uint8Array(kopia).set(new Uint8Array(this, 0, Math.min(dlugosc, this.byteLength)));
+    return kopia;
+  });
 doloz(Set.prototype, 'intersection', function (this: Set<unknown>, o: Set<unknown>) {
   return new Set([...this].filter((x) => o.has(x)));
 });

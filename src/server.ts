@@ -492,7 +492,7 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
           `UWAGA: tekst tej uchwały powstał ze skanu i ma przekręcone znaki, także w liczbach. Program nie odczytał z niego limitów. ${
             widac.length
               ? `Odczytaj je z obrazów stron ${widac.map((x) => x.nr).join(', ')} pod tekstem; dalsze pokaże parametr „strony”.`
-              : 'Poproś o obraz strony parametrem „strony” i odczytaj liczby z niego, a nie z tekstu niżej.'
+              : 'Stron tego pliku nie da się pokazać jako obrazów. Podaj użytkownikowi link i poproś, żeby wgrał plik PDF do rozmowy: wtedy odczytasz go wzrokiem. Nie bierz liczb z tekstu niżej.'
           }`,
         (u.projekt || !w.znaleziono) &&
           pominiete.length > 0 &&
