@@ -156,12 +156,21 @@ export function uszkodzonyTekst(t: string): boolean {
   return zepsute > Math.max(5, slowa.length / 500) || polskie / (t.match(/\p{L}/gu)?.length ?? 1) < 0.015;
 }
 
-/** Strony uszkodzonego pliku, na których najpewniej są zapisy o terenie: ta, gdzie symbol pada najczęściej, i następna. */
-export function stronyTerenu(u: Uchwala, symbol: string): number[] {
-  const w = new RegExp(wzorSymbolu(symbol).source, 'gu');
-  const ile = (u.stronami ?? []).map((s) => (s.match(w)?.length ?? 0) * (/przeznacz|zabudow/i.test(s) ? 2 : 1));
-  const naj = ile.indexOf(Math.max(0, ...ile));
-  return naj < 0 || !ile[naj] ? [] : [naj + 1, naj + 2].filter((n) => n <= (u.strony ?? 0));
+/**
+ * Strony uszkodzonego pliku z zapisami o terenie. Najpierw szukamy tej, na której zaczyna się znaleziony paragraf,
+ * a gdy przekręcone znaki to udaremnią, tej, gdzie symbol pada najczęściej. Paragraf zwykle przechodzi na następną.
+ */
+export function stronyTerenu(u: Uchwala, w: WyciagUchwaly, symbol: string): number[] {
+  const strony = u.stronami ?? [];
+  const wzor = wzorSymbolu(symbol);
+  const wiersz = w.znaleziono ? w.tresc.split('\n').find((l) => wzor.test(l) && l.length > 25) : undefined;
+  const trafiona = wiersz
+    ? strony.findIndex((s) => s.includes(wiersz.replace(/^\s*\S{1,3}[.)]\s*/, '').slice(0, 45)))
+    : -1;
+  const ile = strony.map((s) => s.match(new RegExp(wzor.source, 'gu'))?.length ?? 0);
+  const najwiecej = Math.max(0, ...ile);
+  const nr = trafiona >= 0 ? trafiona : najwiecej ? ile.indexOf(najwiecej) : -1;
+  return nr < 0 ? [] : [nr + 1, nr + 2].filter((n) => n <= strony.length);
 }
 
 /** „zobacz zobacz załącznik” → „zobacz załącznik”: ikona i podpis odnośnika często mają ten sam tekst. */

@@ -2,7 +2,7 @@
 
 Zapis według [Keep a Changelog](https://keepachangelog.com/pl/1.1.0/), numery według [SemVer](https://semver.org/lang/pl/).
 
-## [0.1.0] – 2026-12-23
+## [0.1.0] – 2026-12-24
 
 Pierwsze publiczne wydanie.
 
@@ -13,6 +13,7 @@ Pierwsze publiczne wydanie.
 - Listy i zakresy dowolnej liczby działek naraz, także dom na dwóch działkach.
 - Plan miejscowy rozpoznany z trzech niezależnych źródeł, plan ogólny, droga do pozwolenia po reformie.
 - Odczyt limitów z uchwały, każdy z cytatem; wszystkie uchwały zmieniające plan, od najnowszej; skany oddawane czatowi jako obrazy.
+- Zakaz stawiania budynków, schowany w zapisach terenu, zatrzymuje obliczenia, zanim ktoś uwierzy w PUM.
 - 16 rodzajów zagrożeń i utrudnień: od powodzi po linie energetyczne i staw na działce.
 - Chłonność dla bloków, szeregów, bliźniaków, domów, biur, handlu i hal, z wariantem maksymalnym.
 - Przepisy techniczne w brzmieniu z 2026 r.: odległości, słońce, przesłanianie, parkingi, zieleń, place zabaw.

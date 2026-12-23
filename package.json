@@ -1,7 +1,7 @@
 {
   "name": "dzialkowiec-mcp",
   "version": "0.1.0",
-  "description": "Serwer MCP dla polskich działek: plan, zagrożenia, chłonność (PUM), koncepcja 3D, rysunek CAD i raport PDF. Modele sprawdzone na 3,1 mln transakcji.",
+  "description": "Co da się zbudować na polskiej działce: plan, zagrożenia, chłonność (PUM), koncepcja 3D, rysunek CAD i raport PDF. Serwer MCP i strona internetowa.",
   "keywords": [
     "architektura",
     "cad",
@@ -29,7 +29,7 @@
   ],
   "license": "MIT",
   "type": "module",
-  "homepage": "https://github.com/wisniabobo/dzialkowiec-mcp#readme",
+  "homepage": "https://dzialkowiec.wisnia.dev",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/wisniabobo/dzialkowiec-mcp.git"
@@ -61,6 +61,7 @@
     "pretest": "node scripts/build.mjs",
     "test": "vitest run --project unit",
     "test:live": "vitest run --project live",
+    "dymny": "node scripts/dymny.mjs",
     "tokeny": "node scripts/tokeny.mjs",
     "mcpb": "node scripts/build.mjs && node scripts/mcpb.mjs",
     "check": "npm run typecheck && npm run lint && npm test",

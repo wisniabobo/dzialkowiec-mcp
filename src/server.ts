@@ -476,7 +476,7 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
       if (!w.znaleziono && skan && !w.tresc) return pokazSkan(skan.url, p.symbol);
       const z0 = A.zabudowaZSymbolu(p.symbol) ?? 'wielorodzinna';
       // Uszkodzony tekst wskazuje, na której stronie szukać, ale liczby trzeba odczytać z jej obrazu.
-      const strony = u.uszkodzony && p.symbol ? stronyTerenu(u, p.symbol) : [];
+      const strony = u.uszkodzony && p.symbol ? stronyTerenu(u, w, p.symbol) : [];
       const obrazy = strony.length
         ? await sprobuj(pobierzPubliczny(u.url).then((x) => stronySkanu(x.dane, strony)))
         : null;

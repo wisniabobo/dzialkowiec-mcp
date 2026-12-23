@@ -18,7 +18,7 @@ Wpisz numer na stronie albo zapytaj w Claude, ChatGPT i Gemini. Dostaniesz plan,
 Działkowiec to darmowe narzędzie z otwartym kodem: strona internetowa i serwer MCP dla asystentów AI. Podajesz numer polskiej działki, a program:
 
 - **sprawdza, czy wolno budować**: plan miejscowy i ogólny, warunki zabudowy, dojazd,
-- **czyta uchwałę** i podaje limity dla tego jednego terenu, każdy z cytatem,
+- **czyta uchwałę** i podaje limity dla tego jednego terenu, każdy z cytatem; wyłapuje też zakaz budowy schowany na końcu zapisów,
 - **ostrzega przed tym, co boli po zakupie**: powódź, osuwiska, sieci na działce, linie energetyczne, ochrona przyrody, zabytki, las i dziewięć innych rzeczy,
 - **sam układa budynek**: bloki, szeregi, bliźniaki, domy, biura, sklepy i hale, w zgodzie z warunkami technicznymi z 2026 r.,
 - **liczy PUM**, mieszkania, parking, zieleń i słońce w oknach, a w osobnym wariancie pokazuje, ile da się legalnie upchnąć,
@@ -40,6 +40,8 @@ Lewy budynek stoi w Krakowie. Prawy ułożyło narzędzie, które dostało samą
 | największe pomyłki | −43% i +59% |
 
 Działek nie wybieraliśmy. [Wszystkie wyniki](nauka/porownanie.csv), także złe, są w repozytorium, a [powody pomyłek](docs/METODA.md#kiedy-myli-się-najbardziej) w opisie metody.
+
+Odczyt uchwał sprawdzaliśmy osobno, na planach z gmin, których program wcześniej nie widział. W ostatniej próbie zgadzało się 60 liczb z 60, w najgorszej 28 z 49. Dlatego przy każdej liczbie stoi zdanie, z którego pochodzi. [Wszystkie próby](docs/METODA.md#jak-często-się-myli).
 
 ## Najprościej: na stronie
 

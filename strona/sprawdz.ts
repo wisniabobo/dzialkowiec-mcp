@@ -5,7 +5,7 @@ import type { OdczytanyLimit, PoleLimitu } from '../src/data/limity.js';
 import type { Zagrozenie } from '../src/data/zagrozenia.js';
 import type { Zabudowa } from '../src/engine/typy.js';
 import type { Teren } from '../src/licz.js';
-import { naChlonnosc, type Parametry } from '../src/parametry.js';
+import { naChlonnosc, type Parametry, pasujeDoSymbolu } from '../src/parametry.js';
 import type { Scena } from '../src/render/scena.js';
 import type { Wynik, Zlecenie } from './licz.worker.js';
 
@@ -745,9 +745,14 @@ function podstawa() {
   p.hidden = !opis;
   const o = document.getElementById('zly-teren');
   const zakazane = zakaz();
+  const symbol = b.limity?.symbol ?? b.plan?.symbol;
   const tekst = zakazane
     ? `Uchwała zakazuje tu budynków: „${zakazane}”`
-    : (b.limity?.ostrzezenie ?? b.plan?.ostrzezenie);
+    : (b.limity?.ostrzezenie ??
+      b.plan?.ostrzezenie ??
+      (pasujeDoSymbolu(symbol, b.zabudowa) === false
+        ? `Symbol ${symbol} zwykle nie dopuszcza takiej zabudowy. Zanim uwierzysz w wynik, przeczytaj w uchwale przeznaczenie terenu.`
+        : ''));
   if (o) {
     o.textContent = tekst ?? '';
     o.hidden = !tekst;

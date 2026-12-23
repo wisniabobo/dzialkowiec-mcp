@@ -18,7 +18,7 @@ Działkowiec pyta te usługi na żywo, w chwili analizy. Nie rozpowszechnia ich 
 | zabytki | Narodowy Instytut Dziedzictwa | podaj źródło |
 | drogi, budynki i usługi w okolicy | © autorzy [OpenStreetMap](https://www.openstreetmap.org/copyright) | [ODbL 1.0](https://opendatacommons.org/licenses/odbl/) |
 
-Zestawienia w repozytorium (`src/engine/wzorce.json`, `test/dane`, `nauka/porownanie.csv`) to statystyki i pojedyncze wartości policzone z danych GUGiK, starostw i GUNB. Są w nich identyfikatory działek z blokami, ale nie ma nazwisk, adresów ani numerów ksiąg wieczystych.
+Zestawienia w repozytorium (`src/engine/wzorce.json`, `test/dane`, `nauka/porownanie.csv`) to statystyki i pojedyncze wartości policzone z danych GUGiK, starostw i GUNB. Są w nich identyfikatory działek z blokami, ale nie ma nazwisk, adresów ani numerów ksiąg wieczystych. Zapisy uchwał w `test/dane/uchwaly.json` to akty prawa miejscowego, a te nie podlegają prawu autorskiemu (art. 4 ustawy o prawie autorskim i prawach pokrewnych).
 
 ## Kroje pisma
 

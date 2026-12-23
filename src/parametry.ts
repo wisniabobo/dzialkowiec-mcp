@@ -57,3 +57,24 @@ export const naChlonnosc = (p: Parametry, u: Ustalenia = ustalenia(p)): Parametr
   },
   drogaOdBoku: litery(p.droga_od_boku),
 });
+
+/** Litery symbolu, przy których plan zwykle dopuszcza taką zabudowę. */
+const LITERY: Record<Zabudowa, RegExp> = {
+  jednorodzinna: /MN(?![BS])|MNW|MR|RM|RZM|ML/,
+  blizniacza: /MN(?![WS])|MNB|MR|ML/,
+  szeregowa: /MN(?![WB])|MNS/,
+  wielorodzinna: /MW/,
+  biurowa: /(?<![KZW])U|(?<![A-Z])C(?!P)/,
+  handlowa: /(?<![KZW])U|(?<![A-Z])C(?!P)/,
+  magazynowa: /(?<![A-Z])P|(?<![A-Z])S(?![A-Z])/,
+};
+/**
+ * Czy symbol terenu zwykle dopuszcza wybraną zabudowę. Bez wartości, gdy symbol o tym nie mówi: teren mieszany (MU, MM)
+ * albo skrót, którego nie znamy. Rozstrzyga i tak przeznaczenie w uchwale.
+ */
+export function pasujeDoSymbolu(symbol: string | undefined, z: Zabudowa): boolean | undefined {
+  const s = (symbol ?? '').replace(/[^A-Z]/g, ' ');
+  if (LITERY[z].test(s)) return true;
+  if (/\bM\b|MU|UM\b|MM/.test(s) && z !== 'magazynowa') return undefined;
+  return Object.values(LITERY).some((r) => r.test(s)) ? false : undefined;
+}

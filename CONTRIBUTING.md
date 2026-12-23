@@ -18,7 +18,9 @@ npm install
 npm run check
 ```
 
-`npm run check` sprawdza typy, styl i uruchamia testy. Testy nie wymagają sieci: odpowiedzi urzędów są nagrane w `test/nagrania`. Żywe usługi sprawdza osobno `npm run test:live`.
+`npm run check` sprawdza typy, styl i uruchamia testy. Testy nie wymagają sieci: odpowiedzi urzędów są nagrane w `test/nagrania`. Żywe usługi sprawdza osobno `npm run test:live`, a gotową paczkę na wybranej wersji Node `npm run dymny -- /ścieżka/do/node`.
+
+Odczyt uchwał pilnuje `test/dane/uchwaly.json`: prawdziwe zapisy z kilkudziesięciu gmin i limity sprawdzone wzrokiem. Gdy program źle przeczytał uchwałę Twojej gminy, dopisz ją tam razem z poprawką.
 
 | Katalog | Co w nim jest |
 | --- | --- |
@@ -27,6 +29,8 @@ npm run check
 | `src/law` | przepisy: liczby z numerem paragrafu i dziennika ustaw |
 | `src/render`, `src/ui` | rysunki, PDF i widok 3D |
 | `src/cad`, `src/export` | DXF, IFC, GLB, GeoJSON |
+| `strona` | strona internetowa: wyszukiwarka działek, przykłady, podgląd DXF |
+| `wdrozenie` | uruchomienie na własnym serwerze z Ubuntu |
 | `nauka` | skrypty, które uczą modele na polskich danych i porównują je z rzeczywistością |
 
 ## Zasady
