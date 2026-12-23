@@ -378,12 +378,12 @@ export async function zapisyTerenu(
         bledy.push({ url, blad: r.blad });
         continue;
       }
-      // Projekt nie obowiązuje, więc nie bierzemy z niego ani jednej liczby.
-      if (r.dane.w.znaleziono && !r.dane.u.projekt) {
+      // Projekt nie obowiązuje, a w źle rozpoznanym skanie cyfry bywają przekręcone: nie bierzemy z nich liczb.
+      if (r.dane.w.znaleziono && !r.dane.u.projekt && !r.dane.u.uszkodzony) {
         const nowsze = lista.filter((x) => x !== zrodlo && !!x.od && !!zrodlo.od && x.od > zrodlo.od);
         return { trafione: { zrodlo: { ...zrodlo, url: r.dane.u.url }, nowsze, zapisy: r.dane }, bledy };
       }
-      if (!najblizsze || r.dane.skan || r.dane.u.projekt) najblizsze = r.dane;
+      if (!najblizsze || r.dane.skan || r.dane.u.projekt || r.dane.u.uszkodzony) najblizsze = r.dane;
       if (r.dane.u.tekst.length > 5000) break;
     }
   return { najblizsze, bledy };
@@ -399,5 +399,5 @@ export async function limityZUchwaly(
   const { trafione } = await zapisyTerenu(await uchwaly(p), symbol);
   if (!trafione) return null;
   const o = limityZTekstu(trafione.zapisy.w, zabudowa, symbol);
-  return o.limity.some((l) => l.pole !== 'parking') ? { ...o, url: trafione.zrodlo.url, symbol } : null;
+  return o.zakaz || o.limity.some((l) => l.pole !== 'parking') ? { ...o, url: trafione.zrodlo.url, symbol } : null;
 }

@@ -5,12 +5,42 @@ Ten opis jest dla kogoś, kto chce sprawdzić wynik, a nie uwierzyć w niego na 
 ## Od działki do koncepcji
 
 1. **Działka.** Granice z ewidencji gruntów, sąsiedzi i użytki z rejestru, drogi i budynki z OpenStreetMap, a gdy ten milczy, budynki z ewidencji. Działki, które się stykają, są liczone razem. Rozdzielone drogą albo cudzym gruntem – osobno.
-2. **Limity.** Podaje je użytkownik albo asystent odczytuje z uchwały (`czytaj_uchwale`). Bez planu zostają wartości z planu ogólnego. Brak limitu nie jest zgadywany: wynik mówi, że pokazuje górną granicę z geometrii.
+2. **Plan i limity.** Najpierw pytanie, czy w ogóle jest tu [plan miejscowy](#czy-jest-plan-miejscowy), potem [odczyt limitów z uchwały](#limity-z-uchwały). Bez planu zostają wartości z planu ogólnego. Gdy plan jest, a limitów nie znamy, program nie liczy: każda liczba metrów byłaby zgadywaniem.
 3. **Miejsce na budynek.** Od każdego boku odejmowana jest wymagana odległość, zależna od tego, co leży po drugiej stronie, od liczby kondygnacji i od okien w ścianie.
 4. **Układ.** Program sprawdza kierunki najdłuższych boków, kilka głębokości budynku, odstępy, bryły proste, narożne i załamane wzdłuż granicy, a przy domach także liczbę i położenie. Zostawia układy najlepsze i różne od siebie.
 5. **Teren.** Dla najlepszych układów rysuje stanowiska, drogi manewrowe, zjazd do garażu, dojścia, plac zabaw, śmietnik i zieleń. Gdy coś się nie mieści, skraca budynek i próbuje znowu. Wariant bez miejsca na wymagany parking albo zieleń nie jest pokazywany.
 6. **Słońce i cień.** Dla każdej elewacji liczy godziny słońca w równonoc i sprawdza, czy nowy budynek nie zabiera światła sąsiadom.
 7. **Powierzchnia.** Dopiero z gotowej bryły wychodzi PUM.
+
+## Czy jest plan miejscowy
+
+Rejestr Urbanistyczny jest niepełny, a serwisy gmin odpowiadają „brak wyniku” także tam, gdzie na działce leży rysunek planu. Dlatego plan rozpoznają trzy niezależne dowody:
+
+1. akt w Rejestrze Urbanistycznym,
+2. opis z serwisu gminy,
+3. rysunek planu na krajowej mapie, dokładnie na tej działce.
+
+„Nie ma planu” pada dopiero wtedy, gdy wszystkie trzy zgodnie milczą. Gdy rysunek kończy się tuż przed działką, program pyta serwis gminy o punkt po drugiej stronie granicy: jeśli tam odpowiada, jego cisza na działce jest wiarygodna. Gdy serwis zwraca błąd, wynik brzmi „nieustalone”, a nie „brak”.
+
+Sprawdziliśmy to na 84 działkach z 28 miast i gmin. Plan ma 61 z nich. Sam rejestr zna 36, reszta wyszła z danych gmin i z rysunku. Siedem trzeba dokończyć wzrokiem na rysunku, czterech nie dało się ustalić, bo milczały serwery.
+
+## Limity z uchwały
+
+Program bierze z rejestru wszystkie uchwały składające się na plan, od najnowszej, i szuka paragrafu o symbolu terenu. Odczytuje intensywność, powierzchnię zabudowy, zieleń, wysokość, kondygnacje i parking, a przy każdej liczbie zostawia zdanie, z którego pochodzi.
+
+Czego nie robi:
+
+- nie zgaduje z tabel, które po wyjęciu z PDF-a tracą wiersze i kolumny,
+- nie bierze liczb z projektu uchwały,
+- limit, który obowiązuje tylko w strefie z rysunku, podaje osobno,
+- gdy uchwała jest skanem, na stronie prosi o przepisanie limitów, a w rozmowie oddaje czatowi obrazy stron.
+
+| Sprawdzian odczytu | Wartości zgodnych |
+| --- | --- |
+| 21 działek z Krakowa, limity przepisane ręcznie | 94 z 94, po poprawkach |
+| pierwsza ślepa próba, 7 uchwał z nieznanych wcześniej miejscowości | 59 z 68 |
+{{SLEPA}}
+Czterdzieści sprawdzonych terenów z 17 miejscowości to stałe testy w repozytorium. Limit zawsze porównaj z cytatem: ostatnie słowo ma uchwała.
 
 ## Przepisy, które pilnują układu
 
@@ -80,7 +110,7 @@ Działki nie są wybrane. Zostały z 403 bloków z kompletem danych, po odrzucen
 
 ### Od uchwały do PUM
 
-21 bloków z Krakowa, przy których plan obowiązywał przed budową. Limity pochodzą z uchwały, a nie z budynku. Tam, gdzie inwestor wykorzystał co najmniej 85% dopuszczonej intensywności (15 bloków), typowa różnica to 12%. Tabela jest w [przyklad.pdf](../przyklad.pdf), limity z numerami uchwał w [nauka/plany.json](../nauka/plany.json).
+21 bloków z Krakowa, przy których plan obowiązywał, zanim sprzedano pierwsze mieszkanie. Limity pochodzą z uchwały, a nie z budynku. Tam, gdzie inwestor wykorzystał co najmniej 85% dopuszczonej intensywności (15 bloków), typowa różnica to 12%. Tabela jest w [przyklad.pdf](../przyklad.pdf), limity z numerami uchwał w [nauka/plany.json](../nauka/plany.json).
 
 ### Sam model powierzchni
 

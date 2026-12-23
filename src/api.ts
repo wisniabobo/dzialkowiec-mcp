@@ -183,6 +183,12 @@ async function odczytaj(symbol: string | undefined, uchwaly: A.ZrodloUchwaly[]):
       'Uchwała to skan, którego program nie czyta. Otwórz ją, znajdź paragraf o swoim terenie i przepisz limity ręcznie.',
       { url: n.skan.url },
     );
+  if (n?.u.uszkodzony)
+    return brak(
+      'skan',
+      'Tekst tej uchwały powstał ze skanu i ma przekręcone znaki, więc program nie bierze z niego liczb. Otwórz ją i przepisz limity ręcznie.',
+      { symbole: n.w.symbole, tresc: n.w.tresc },
+    );
   if (n)
     return brak(
       'teren',

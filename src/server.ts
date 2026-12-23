@@ -10,7 +10,7 @@ import { rysunekPlanu, type StanPlanistyczny } from './data/plany.js';
 import { pobierzPubliczny } from './data/publiczny.js';
 import { numeryStron, STRON_NARAZ, stronySkanu } from './data/skan.js';
 import { pobierzTransakcje, type Transakcja } from './data/transakcje.js';
-import { znajdzZapisy } from './data/uchwala.js';
+import { stronyTerenu, znajdzZapisy } from './data/uchwala.js';
 import { KATEGORIE, type Kategoria } from './data/zagrozenia.js';
 import { CYTAT_O_CENIE, cenaGruntuDlaInwestora, przedzialCeny } from './engine/cena.js';
 import type { Ustalenia, Zabudowa } from './engine/typy.js';
@@ -145,6 +145,12 @@ async function limityBezPodania(
   if (s.mpzp.jest !== false) {
     const x = await zaCzas(`limity|${t.nazwa}|${zabudowa}`, () => sprobuj(A.limityZUchwaly(s, zabudowa)), 25_000);
     const z = x?.dane.ok ? x.dane.dane : null;
+    if (z?.zakaz)
+      throw new BladZrodla(
+        'Chłonność',
+        `nie liczę, bo uchwała zakazuje stawiania budynków na terenie ${z.symbol}: „${z.zakaz}” (${z.url}). Przeczytaj ten zapis przez czytaj_uchwale i powiedz o nim użytkownikowi. Gdy zakaz nie obejmuje tej działki albo użytkownik i tak chce zobaczyć koncepcję, podaj limity w parametrach`,
+        409,
+      );
     if (z)
       return {
         ustalenia: A.ustaleniaZLimitow(z.limity, zabudowa, t.dzialka.powierzchnia),
@@ -469,23 +475,37 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
       const { u, w, zmiany, skan, pominiete } = r.dane;
       if (!w.znaleziono && skan && !w.tresc) return pokazSkan(skan.url, p.symbol);
       const z0 = A.zabudowaZSymbolu(p.symbol) ?? 'wielorodzinna';
-      return tekst(
+      // Uszkodzony tekst wskazuje, na której stronie szukać, ale liczby trzeba odczytać z jej obrazu.
+      const strony = u.uszkodzony && p.symbol ? stronyTerenu(u, p.symbol) : [];
+      const obrazy = strony.length
+        ? await sprobuj(pobierzPubliczny(u.url).then((x) => stronySkanu(x.dane, strony)))
+        : null;
+      const widac = obrazy?.ok ? obrazy.dane.strony : [];
+      const wynik = tekst(
         `Źródło: ${u.url}${u.strony ? ` (${u.strony} str.)` : ''}`,
         p.symbol &&
           !w.znaleziono &&
           `Program nie znalazł paragrafu o terenie ${p.symbol}. Symbole w tekście: ${w.symbole.join(', ') || 'brak'}. Przeczytaj fragmenty niżej; jeśli nie ma w nich tego terenu, napisz to wprost i skieruj po wypis do gminy.`,
         u.projekt &&
           'UWAGA: to PROJEKT uchwały, a nie obowiązujący plan. Liczby mogły się zmienić przed głosowaniem, więc nie licz z nich PUM bez potwierdzenia w obowiązującym tekście.',
+        u.uszkodzony &&
+          `UWAGA: tekst tej uchwały powstał ze skanu i ma przekręcone znaki, także w liczbach. Program nie odczytał z niego limitów. ${
+            widac.length
+              ? `Odczytaj je z obrazów stron ${widac.map((x) => x.nr).join(', ')} pod tekstem; dalsze pokaże parametr „strony”.`
+              : 'Poproś o obraz strony parametrem „strony” i odczytaj liczby z niego, a nie z tekstu niżej.'
+          }`,
         (u.projekt || !w.znaleziono) &&
           pominiete.length > 0 &&
           `Nie udało się pobrać: ${pominiete.map((x) => `${x.url} (${x.powod.replace(/^Uchwała: /, '')})`).join('; ')}. ${INACZEJ}`,
-        p.symbol && w.znaleziono && T.opisOdczytu(limityZTekstu(w, z0, p.symbol), p.symbol),
+        p.symbol && w.znaleziono && !u.uszkodzony && T.opisOdczytu(limityZTekstu(w, z0, p.symbol), p.symbol),
         w.tresc || `W tekście nie ma zapisów o parametrach zabudowy. ${INACZEJ}`,
         zmiany.length > 0 && `Plan był zmieniany. Sprawdź też: ${zmiany.map((f) => `${f.opis}: ${f.url}`).join('; ')}`,
         !w.znaleziono &&
           u.pliki.length > 0 &&
           `Pliki na stronie:\n${u.pliki.map((f) => `- ${f.opis}: ${f.url}`).join('\n')}`,
       );
+      for (const x of widac) wynik.content.push(obraz(x.png));
+      return wynik;
     }),
   );
 

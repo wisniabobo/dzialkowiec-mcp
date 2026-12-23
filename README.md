@@ -5,17 +5,20 @@
 # Działkowiec
 
 **Co da się zbudować na tej działce?**
-Zapytaj w Claude, ChatGPT albo Gemini. Odpowiedź przychodzi z planem, zagrożeniami, PUM i modelem 3D.
+Wpisz numer na stronie albo zapytaj w Claude, ChatGPT i Gemini. Dostaniesz plan, zagrożenia, PUM i model 3D.
 
-[Strona z przykładami 3D](https://wisniabobo.github.io/dzialkowiec-mcp/) · [Przykład w PDF](przyklad.pdf) · [Instalacja](#instalacja) · [Jak liczy](docs/METODA.md) · [English](#in-english)
+### [Sprawdź działkę →](https://dzialkowiec.wisnia.dev/sprawdz.html)
+
+[Przykłady 3D](https://dzialkowiec.wisnia.dev/) · [Przykład w PDF](przyklad.pdf) · [W czacie](#w-czacie) · [Jak liczy](docs/METODA.md) · [English](#in-english)
 
 <img src="docs/obrazy/obrot.png" width="640" alt="Obracający się model bloku ułożonego przez narzędzie na prawdziwej działce w Krakowie">
 
 </div>
 
-Działkowiec to darmowy serwer MCP z otwartym kodem. Podajesz numer polskiej działki, a asystent:
+Działkowiec to darmowe narzędzie z otwartym kodem: strona internetowa i serwer MCP dla asystentów AI. Podajesz numer polskiej działki, a program:
 
-- **sprawdza, czy wolno budować**: plan miejscowy i ogólny, warunki zabudowy, dojazd, zapisy uchwały dla tego jednego terenu,
+- **sprawdza, czy wolno budować**: plan miejscowy i ogólny, warunki zabudowy, dojazd,
+- **czyta uchwałę** i podaje limity dla tego jednego terenu, każdy z cytatem,
 - **ostrzega przed tym, co boli po zakupie**: powódź, osuwiska, sieci na działce, linie energetyczne, ochrona przyrody, zabytki, las i dziewięć innych rzeczy,
 - **sam układa budynek**: bloki, szeregi, bliźniaki, domy, biura, sklepy i hale, w zgodzie z warunkami technicznymi z 2026 r.,
 - **liczy PUM**, mieszkania, parking, zieleń i słońce w oknach, a w osobnym wariancie pokazuje, ile da się legalnie upchnąć,
@@ -38,9 +41,17 @@ Lewy budynek stoi w Krakowie. Prawy ułożyło narzędzie, które dostało samą
 
 Działek nie wybieraliśmy. [Wszystkie wyniki](nauka/porownanie.csv), także złe, są w repozytorium, a [powody pomyłek](docs/METODA.md#kiedy-myli-się-najbardziej) w opisie metody.
 
-## Instalacja
+## Najprościej: na stronie
 
-**Claude na komputerze:** pobierz [dzialkowiec-mcp.mcpb](https://github.com/wisniabobo/dzialkowiec-mcp/releases/latest/download/dzialkowiec-mcp.mcpb), kliknij dwa razy, potwierdź. To wszystko.
+Otwórz [dzialkowiec.wisnia.dev](https://dzialkowiec.wisnia.dev/sprawdz.html) i wpisz numer działki, adres albo współrzędne. Bez konta i instalacji. Limity możesz poprawić, a budynek przeliczy się na oczach. Raport PDF, DXF i IFC pobierzesz jednym kliknięciem.
+
+## W czacie
+
+Asystent prowadzi całą rozmowę: porównuje warianty, tłumaczy przepisy, sprawdza projekt architekta.
+
+**Claude na komputerze:** pobierz [dzialkowiec-mcp.mcpb](https://github.com/wisniabobo/dzialkowiec-mcp/releases/latest/download/dzialkowiec-mcp.mcpb), kliknij dwa razy, potwierdź.
+
+**Claude w przeglądarce i na telefonie:** dodaj łącznik z adresem `https://dzialkowiec.wisnia.dev/mcp`.
 
 **Claude Code** (Node 20+):
 
@@ -54,7 +65,7 @@ claude mcp add --transport stdio --scope user dzialkowiec -- npx -y https://gith
 gemini mcp add -s user dzialkowiec npx -y https://github.com/wisniabobo/dzialkowiec-mcp/releases/latest/download/dzialkowiec-mcp.tgz
 ```
 
-ChatGPT, Antigravity, VS Code, Cursor, Claude w przeglądarce i własny serwer: [docs/POLACZENIE.md](docs/POLACZENIE.md).
+ChatGPT, Antigravity, VS Code, Cursor i własny serwer: [docs/POLACZENIE.md](docs/POLACZENIE.md).
 
 Nie ma kont, kluczy ani opłat. Płacisz najwyżej za swojego asystenta.
 
@@ -83,7 +94,7 @@ Nie ma kont, kluczy ani opłat. Płacisz najwyżej za swojego asystenta.
 | `transakcje_w_okolicy` | ceny z aktów notarialnych; na prośbę bardzo orientacyjny przedział |
 | `przygotuj_raport` | PDF z planem w skali, model 3D, DXF, IFC, GLB, GeoJSON, CSV |
 
-Każda liczba w odpowiedzi ma źródło: plan, przepis, rejestr albo założenie. Gdy urzędowy serwer milczy, widać „brak danych”, a nie domysł.
+Każda liczba w odpowiedzi ma źródło: plan, przepis, rejestr albo założenie. Gdy urzędowy serwer milczy, widać „brak danych”, a nie domysł. Gdy działkę obejmuje plan, a jego limitów nie udało się odczytać, program nie podaje żadnych metrów, tylko mówi, czego brakuje.
 
 ## Dokumentacja
 
@@ -108,6 +119,6 @@ Licencja [MIT](LICENSE). Dane, kroje i biblioteki: [NOTICE.md](NOTICE.md).
 
 ## In English
 
-Działkowiec is a free, open-source MCP server that answers one question: *what can be built on this plot of land in Poland?* It works inside Claude, ChatGPT and Gemini. Given a parcel ID, it reads the zoning plan, checks 16 kinds of hazards in public registers, lays out buildings that comply with the 2026 Polish building code, computes usable floor area, parking and sunlight, and shows the result in 3D. It exports PDF, DXF, IFC and GLB, and checks an architect's DXF against the same rules.
+Działkowiec is a free, open-source MCP server that answers one question: *what can be built on this plot of land in Poland?* It works [in the browser](https://dzialkowiec.wisnia.dev/sprawdz.html) and inside Claude, ChatGPT and Gemini. Given a parcel ID, it reads the zoning plan, checks 16 kinds of hazards in public registers, lays out buildings that comply with the 2026 Polish building code, computes usable floor area, parking and sunlight, and shows the result in 3D. It exports PDF, DXF, IFC and GLB, and checks an architect's DXF against the same rules.
 
 We compared it with 163 real apartment buildings: the typical difference in usable area is 9.8%, and [every result is published](nauka/porownanie.csv). The data covers Poland only. Tool output is in Polish; your assistant can answer in any language.

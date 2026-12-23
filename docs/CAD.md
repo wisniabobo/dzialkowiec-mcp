@@ -6,7 +6,7 @@ Działkowiec zapisuje koncepcję jako `koncepcja.dxf`. DXF to otwarty zapis rysu
 
 Widok koncepcji w rozmowie ma przełącznik **3D / Z góry / Rysunek CAD**. W trybie CAD można przesuwać i powiększać rysunek, włączać warstwy, mierzyć odległości z przyciąganiem do narożników i pobrać plik DXF. Ten sam widok jest w pliku `model-3d.html` z raportu, więc działa też bez asystenta.
 
-Obcy plik DXF, na przykład od geodety, obejrzysz w [przeglądarce na stronie projektu](https://wisniabobo.github.io/dzialkowiec-mcp/cad.html). Plik nie opuszcza Twojego komputera.
+Obcy plik DXF, na przykład od geodety, obejrzysz w [przeglądarce na stronie projektu](https://dzialkowiec.wisnia.dev/cad.html). Plik nie opuszcza Twojego komputera.
 
 ## Darmowe programy
 

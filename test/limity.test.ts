@@ -15,6 +15,10 @@ interface Przypadek {
   symbol: string;
   zabudowa: Zabudowa;
   oczekiwane: Record<string, number>;
+  /** Uchwała zakazuje tu budynków i program musi to zauważyć. */
+  zakaz?: boolean;
+  /** Pola, których program nie może podać: ich wartości są w cudzym paragrafie albo w tabeli. */
+  brak?: string[];
   tekst: string;
 }
 const dane = <T>(plik: string): T => JSON.parse(readFileSync(new URL(`./dane/${plik}`, import.meta.url), 'utf8'));
@@ -24,13 +28,15 @@ const czytaj = (tekst: string, symbol: string, z: Zabudowa = 'wielorodzinna') =>
 
 describe('limity z prawdziwych uchwał', () => {
   const przypadki = dane<Przypadek[]>('uchwaly.json');
-  it('zestaw obejmuje co najmniej 35 terenów z 15 miejscowości', () => {
-    expect(przypadki.length).toBeGreaterThanOrEqual(35);
-    expect(new Set(przypadki.map((p) => p.miasto)).size).toBeGreaterThanOrEqual(15);
+  it('zestaw obejmuje co najmniej 60 terenów z 25 miejscowości', () => {
+    expect(przypadki.length).toBeGreaterThanOrEqual(60);
+    expect(new Set(przypadki.map((p) => p.miasto)).size).toBeGreaterThanOrEqual(25);
   });
   it.each(przypadki.map((p) => [`${p.miasto}, teren ${p.symbol}`, p] as const))('%s', (_, p) => {
-    const { limity } = czytaj(p.tekst, p.symbol, p.zabudowa);
+    const { limity, zakaz } = czytaj(p.tekst, p.symbol, p.zabudowa);
     const v = wartosci(limity);
+    expect(!!zakaz, `zakaz: ${zakaz}`).toBe(!!p.zakaz);
+    for (const k of p.brak ?? []) expect(v[k], `${k} nie jest z tego terenu`).toBeUndefined();
     for (const [k, ile] of Object.entries(p.oczekiwane)) expect(v[k], `${k} w ${p.url}`).toBeCloseTo(ile, 2);
     for (const l of limity) expect(l.cytat.length, `${l.pole} bez cytatu`).toBeGreaterThan(10);
   });
@@ -83,11 +89,11 @@ b) maksymalny udział powierzchni zabudowy: 45%.`);
     expect(czytaj(t, '5MN2', 'jednorodzinna').limity).toEqual([]);
   });
 
-  it('bez paragrafu o terenie zostają najwyżej zasady parkowania', () => {
+  it('bez paragrafu o terenie nie podaje żadnej liczby', () => {
     const t = par(`§ 2. 1. Teren zabudowy usługowej oznaczony symbolem 1U.
 2. Ustala się maksymalną wysokość zabudowy: 12 m.
 § 3. Ustala się wskaźniki: 1,5 miejsca postojowego na 1 mieszkanie w zabudowie wielorodzinnej.`);
-    expect(Object.keys(wartosci(czytaj(t, '7MW').limity))).toEqual(['parking']);
+    expect(czytaj(t, '7MW').limity).toEqual([]);
   });
 
   it('nie oddaje uwag mieszkańców do projektu planu', () => {

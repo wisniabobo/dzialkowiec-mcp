@@ -11,6 +11,8 @@ Wszystkie źródła są publiczne i bezpłatne. Żadne nie wymaga klucza. Zapyta
 | sieci uzbrojenia | starostwa przez GUGiK | Krajowa Integracja Uzbrojenia Terenu |
 | plany miejscowe: zasięg, symbol, link do uchwały | gminy przez GUGiK | Krajowa Integracja Miejscowych Planów |
 | plany ogólne, projekty, obszary uzupełnienia zabudowy | gminy | [Rejestr Urbanistyczny](https://rejestr-urbanistyczny.gov.pl), GUGiK |
+| uchwały składające się na plan, z datami i pozycją w dzienniku | gminy | Rejestr Urbanistyczny |
+| ogłoszone teksty uchwał | wojewodowie | dzienniki urzędowe 13 województw |
 | treść uchwał | dzienniki urzędowe, BIP | link z rejestru |
 | ceny transakcyjne | starostwa przez GUGiK | Rejestr Cen Nieruchomości |
 | zagrożenie powodziowe | Wody Polskie | ISOK, mapy zagrożenia powodziowego |
@@ -18,6 +20,7 @@ Wszystkie źródła są publiczne i bezpłatne. Żadne nie wymaga klucza. Zapyta
 | parki, rezerwaty, Natura 2000 | Generalna Dyrekcja Ochrony Środowiska | WMS GDOŚ |
 | zabytki z rejestru | Narodowy Instytut Dziedzictwa | usługa INSPIRE |
 | drogi, tory, linie energetyczne, cmentarze, sklepy, przystanki | OpenStreetMap | Overpass |
+| linie energetyczne, wody, a w zapasie tory, drogi, cmentarze i lasy | GUGiK | mapa topograficzna BDOT10k |
 | czas oczekiwania na pozwolenie | Główny Urząd Nadzoru Budowlanego | rejestr RWDZ, policzony wcześniej |
 
 Zasady korzystania z danych są w [NOTICE.md](../NOTICE.md), a kod zapytań w [src/data](../src/data).

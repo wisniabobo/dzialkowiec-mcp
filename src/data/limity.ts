@@ -3,13 +3,13 @@ import {
   cyframi,
   NAZWANY_TEREN,
   naglowek,
+  oTerenie as naszTeren,
   pl,
   poziom,
   WYJATEK,
   type WyciagUchwaly,
-  wZakresie,
-  wzorSymbolu,
   ZACZYNA_SYMBOLEM,
+  ZAKAZ_BUDOWY,
 } from './uchwala.js';
 
 export type PoleLimitu =
@@ -29,10 +29,15 @@ export interface OdczytLimitow {
   limity: OdczytanyLimit[];
   /** Zasady, które obowiązują tylko w strefie wyznaczonej na rysunku planu. */
   wStrefie: OdczytanyLimit[];
+  /** Zdanie, które zakazuje stawiania budynków na tym terenie. */
+  zakaz?: string;
 }
 
 interface Punkt {
   tekst: string;
+  /** Z paragrafu o tym terenie, a nie z zasad wspólnych dla całego planu. */
+  oTerenie?: boolean;
+  naglowek?: string;
   /** Punkty nadrzędne od najbliższego: „2) wskaźnik intensywności zabudowy:” dla „a) w terenie MW.1: 0,1–1,6”. */
   nad: string[];
 }
@@ -80,7 +85,7 @@ const liczby = (t: string, jednostka: string): Trafienie[] =>
         ),
     );
 
-const MIESZKANIA = pl(/mieszkaln|mieszkaniow/i);
+const MIESZKANIA = pl(/mieszkaln|mieszkaniow|mieszka(?:ń|nia|niach|niami)(?!\w)/i);
 const USLUGI = pl(/usług|biur|handl|sprzedaż/i);
 const PRODUKCJA = pl(/produkc|magazyn|skład(?!\w*się)|\bhal[aei]?\b|logisty/i);
 const TYPY_DOMOW: Partial<Record<Zabudowa, RegExp>> = {
@@ -104,18 +109,24 @@ function trafnosc(t: string, z: Zabudowa): number {
 
 /** Obiekty, których limity łatwo pomylić z limitem budynku. */
 const DODATKI = pl(
-  /altan|\bwiat[aęy ]|garaż|gospodarcz|mał\w+ architekt|ogrodz|nośnik|reklam|szyld|maszt|infrastruktur|sport|budowli|odpad|śmietnik|kiosk|sieci|anten|n\. ?p\. ?m|nad poziom\w* morza|okap|gzyms|attyk|cokoł|parteru|jednej kondygnacji|akcent|dominant|istniejąc\w+ (?:budyn|obiekt)|lukarn|komin|tymczasow|emitor|inn\w+ niż|pozostał\w+ (?:budynk|obiekt)|nie ?będąc\w* budynk|stanie istniejąc|portiern|łącznik|parterow|części\w* budynk|(?:przeznaczeni\w*|funkcji) (?:dopuszczaln|uzupełniając)/i,
+  /altan|(?<!\w)wiat(?:[aęy]|ami|ach|om)?(?!\w)|garaż|gospodarcz|mał\w+ architekt|ogrodz|nośnik|reklam|szyld|maszt|infrastruktur|sport|budowli|odpad|śmietnik|kiosk|sieci|anten|urządze\w+ (?:techniczn|budowlan)|latar|n\. ?p\. ?m|nad poziom\w* morza|okap|gzyms|attyk|cokoł|(?<!od poziomu )parteru|jednej kondygnacji|akcent|dominant|istniejąc\w+ (?:budyn|obiekt)|lukarn|komin|tymczasow|emitor|inn\w+ niż|pozostał\w+ (?:budynk|obiekt)|nie ?będąc\w* budynk|stanie istniejąc|(?:obiekt|budynk|zabudow)\w* (?:\w+ )?(?:towarzysząc|pomocnicz|uzupełniając)|portiern|łącznik|parterow|części\w* budynk|(?:przeznaczeni\w*|funkcji) (?:dopuszczaln|uzupełniając)/i,
 );
 /** Dalej w zdaniu są wyjątki i warunki dodatkowe, a nie sam limit. */
 const WYJATEK_OD = pl(
   /(?:,\s*|\s)(?:z[ae]?\s+)?(?:wyjątkiem|wyłączeniem)|,?\s+oprócz\s|,?\s+(?:przy czym|z tym,? że|z zastrzeżeniem|w tym(?! wysokość)|z czego|o ile|chyba że)\s|,?\s+nie dotyczy\s/i,
 );
+/** „2 kondygnacje, w tym poddasze użytkowe, do 10 m”: poddasze w środku zdania niczego nie wyłącza. */
+const Z_PODDASZEM = pl(/,?\s*\(?w tym,?\s+(?:\w+\s+){0,5}?poddasz\w*(?:\s+użytkow\w+)?\)?/gi);
 const NIE_USTALA = pl(/nie (?:ustala|określa|wyznacza|wprowadza) się|nie występuje potrzeba|bez ograniczeń/i);
 /** Metry, które nie są wysokością: „12 m, w odległości 4 m od granicy”. */
 const INNY_WYMIAR = pl(/(?:odległoś|szerokoś|długoś|głębokoś|promieni|średnic|pasie|rzędn)\w*\s*[^\d]{0,40}$/i);
 /** „Na działkach większych niż 900 m²” mówi, kiedy limit obowiązuje, a nie ile wynosi. */
 const WARUNEK = pl(/dział\w+ (?:budowlan\w+ )?(?:o powierzchni |większ|mniejsz|powyżej|poniżej|do |od )[^\d]{0,40}$/i);
-const STREFA = pl(/(?:^|\s)(?:w|dla|na obszarze|w granicach|w obrębie|w zasięgu)\s+(?:\w+\s+){0,2}stref\w*/i);
+const STREFA = pl(
+  /(?:^|\s)(?:w|dla|na obszarze|w granicach|w obrębie|w zasięgu)\s+(?:\w+\s+){0,2}(?:stref\w*|jednost\w+ (?:urbanistyczn|struktural|planistyczn)\w*)/i,
+);
+/** „Dopuszcza się zwiększenie powierzchni zabudowy do 90%” to wyjątek pod warunkami, a nie limit terenu. */
+const ODSTEPSTWO = pl(/(?:zwiększeni|podwyższeni|obniżeni|zmniejszeni|przekroczeni)\w+\s+(?:\w+\s+){0,4}$/i);
 const MINIMUM = pl(
   /(?:min\.|minimum|minimaln\w*|co najmniej|mniejsz\w* niż|niższ\w* niż|mniej niż|poniżej|\bod)\s*[^\d]{0,40}$/i,
 );
@@ -137,8 +148,13 @@ function podziel(luka: string, pierwsza: boolean, ostatnia = false): [string, st
   return i < 0 ? ['', luka] : [luka.slice(0, i), luka.slice(i)];
 }
 
-/** Tabela po wyjęciu z PDF-a to ciąg liczb bez wierszy i kolumn. Zgadywanie, która jest czyja, zostawiamy człowiekowi albo czatowi. */
-const tabela = (t: string): boolean => t.length > 700 && (t.match(/\d+(?:[.,]\d+)?/g)?.length ?? 0) > t.length / 28;
+/**
+ * Tabela po wyjęciu z PDF-a to ciąg liczb bez wierszy i kolumn. Zgadywanie, która jest czyja, zostawiamy człowiekowi
+ * albo czatowi. Drugi znak to numery wierszy między wartościami: „intensywność 0,5 2 Maksymalna wysokość 9,5 3 …”.
+ */
+const tabela = (t: string): boolean =>
+  (t.length > 700 && (t.match(/\d+(?:[.,]\d+)?/g)?.length ?? 0) > t.length / 28) ||
+  (t.match(/\d\]?\s+\d{1,2}\.?\s?\p{Lu}\p{Ll}{3}/gu)?.length ?? 0) > 1;
 
 const INNY_LIMIT = pl(/intensywnoś|biologicznie|powierzchni\w* zabudow|wysokoś|kondygnacj|miejsc|stanowisk/i);
 /** „4) maksymalną wysokość: a) dla budynków mieszkalnych: – w terenach MW.1–MW.9: 16 m”: szukane słowo bywa dwa piętra wyżej. */
@@ -174,27 +190,41 @@ export function limityZTekstu(
   zabudowa: Zabudowa,
   symbol = '',
 ): OdczytLimitow {
-  const wzor = symbol ? wzorSymbolu(symbol) : null;
-  const moj = (t: string) => !!wzor && (wzor.test(t) || wZakresie(t, symbol));
+  // Bez paragrafu o tym terenie każda liczba byłaby cudza.
+  if (symbol && !w.znaleziono) return { limity: [], wStrefie: [] };
+  const moj = symbol ? naszTeren(symbol).dotyczy : () => false;
   const obcy = (t: string) => (NAZWANY_TEREN.test(t) || ZACZYNA_SYMBOLEM.test(t)) && !moj(t) && !WYJATEK.test(t);
   const lista = w.czesci.flatMap(({ tekst, oTerenie }) => {
     // W paragrafie z wieloma terenami (na przykład w tabeli) limit bez wskazanego terenu może być cudzy.
     const wspolny = !oTerenie || !symbol || moj(naglowek(tekst));
-    return punkty(tekst).filter((p) => {
-      if (tabela(p.tekst) || /należy (?:przez to )?rozumieć/i.test(p.tekst)) return false;
-      const drabina = [p.tekst.slice(0, 320), ...p.nad];
-      return !(symbol && drabina.some(obcy)) && (wspolny || drabina.some(moj));
-    });
+    return punkty(tekst)
+      .filter((p) => {
+        if (tabela(p.tekst) || /należy (?:przez to )?rozumieć/i.test(p.tekst)) return false;
+        const drabina = [p.tekst.slice(0, 320), ...p.nad];
+        return !(symbol && drabina.some(obcy)) && (wspolny || drabina.some(moj));
+      })
+      .map((p) => ({ ...p, oTerenie, naglowek: naglowek(tekst) }));
   });
 
   /** Zapis bez wyjątku albo sam wyjątek, gdy mówi właśnie o tym terenie: „16 m, z wyjątkiem terenu MW.3: 12 m”. */
   const bezWyjatku = (t: string): string => {
     const m = WYJATEK_OD.exec(t);
     if (!m) return t;
-    const [przed, po] = [t.slice(0, m.index), t.slice(m.index)];
-    if (/wyjątkiem|wyłączeniem|oprócz|nie dotyczy/i.test(m[0]) && /\d/.test(po) && NAZWANY_TEREN.test(po) && moj(po))
-      return po;
-    return /\d/.test(przed.replace(/^\S+[).]/, '')) ? przed : t;
+    // Wyjątek trwa do średnika. Dalej jest już kolejny limit: „…, w tym poddasze; wysokość do kalenicy 10 m”.
+    const koniec = t.indexOf(';', m.index);
+    const dalej = koniec < 0 ? '' : t.slice(koniec);
+    const [przed, po] = [t.slice(0, m.index), t.slice(m.index, koniec < 0 ? undefined : koniec)];
+    if (/wyjątkiem|wyłączeniem|oprócz|nie dotyczy/i.test(m[0]) && NAZWANY_TEREN.test(po) && moj(po)) {
+      // „25% z wyjątkiem terenów 2UP i 7UP, w których wynosi 15%, oraz terenu 8UP, w którym wynosi 35%”.
+      const nasz = po
+        .split(/,?\s+(?:oraz|a|i)\s+(?=(?:(?:dla|w|na)\s+)?teren)/i)
+        .filter(moj)
+        .join(' ');
+      return /\d\s*(?:%|m)|\d[.,]\d/.test(nasz)
+        ? `${przed.replace(/\d[\s\S]*$/, '')} ${nasz}`
+        : dalej && bezWyjatku(dalej);
+    }
+    return /\d/.test(przed.replace(/^\S+[).]/, '')) ? `${przed}${dalej && bezWyjatku(dalej)}` : t;
   };
 
   /** Liczby przy szukanym terminie, każda ze słowami, które jej dotyczą („garaży – 5 m”, „5 m dla garaży”). */
@@ -206,13 +236,14 @@ export function limityZTekstu(
     skad: 'po' | 'przed' | 'caly' = 'po',
   ): Kandydat[] =>
     lista.flatMap((p): Kandydat[] => {
-      const wlasny = termin.exec(p.tekst);
+      // Numer punktu to nie wartość: „1) rozbudowy” pod „zwiększenie intensywności zabudowy poprzez:”.
+      const caly = bezWyjatku(p.tekst.replace(/^\s*(?:\d{1,2}[a-z]?|[a-z]{1,2})\)\s*/, '').replace(Z_PODDASZEM, ''));
+      const wlasny = termin.exec(caly);
       const rodzic = wlasny ? '' : nadTerminem(p.nad, termin);
       const zGory = !wlasny && !!rodzic;
       if ((!wlasny && !zGory) || p.nad.some((n) => n.length < 260 && !NAZWANY_TEREN.test(n) && DODATKI.test(n)))
         return [];
-      const caly = bezWyjatku(p.tekst);
-      const poczatek = wlasny ? Math.min(wlasny.index, caly.length) : 0;
+      const poczatek = wlasny?.index ?? 0;
       const t = skad === 'przed' ? caly.slice(0, poczatek) : skad === 'caly' ? caly : caly.slice(poczatek);
       if (NIE_USTALA.test(t.slice(0, 160))) return [];
       // „Wiat, dla których ustala się maksymalną wysokość 5 m”: o czym mowa, stoi przed szukanym słowem.
@@ -222,21 +253,29 @@ export function limityZTekstu(
           (
             caly
               .slice(0, poczatek)
-              .split(/[;.]\s/)
+              .split(/;\s|\.\s+(?=\p{Lu})/u)
               .at(-1) ?? ''
           ).slice(-200),
         )
       )
         return [];
+      // „Zwiększenie maksymalnej powierzchni zabudowy”: odstępstwo stoi tuż przed szukanym słowem.
+      if (wlasny && ODSTEPSTWO.test(caly.slice(0, poczatek))) return [];
       const wszystkie = liczby(t, jednostka);
       const nadrzedne = p.nad.filter((n) => n.length < 260 && /:\s*$/.test(n)).join(' ');
       const wStrefach = p.nad.some((n) => STREFA.test(n)) || STREFA.test(caly.slice(0, poczatek));
       return wszystkie.flatMap((q, i): Kandydat[] => {
         if (q.v < zakres[0] || q.v > zakres[1]) return [];
-        const przed = t.slice(wszystkie[i - 1]?.do ?? 0, q.od);
+        // „Kondygnacji nie zagłębionych poniżej terenu do 5”: „poniżej” mówi tu o piwnicy, a nie o minimum.
+        const przed = t
+          .slice(wszystkie[i - 1]?.do ?? 0, q.od)
+          .replace(/(?:poniżej|powyżej) (?:\S+ )?terenu/gi, 'terenu');
         const kontekst = `${podziel(przed, i === 0)[1]}${podziel(t.slice(q.do, wszystkie[i + 1]?.od), false, !wszystkie[i + 1])[0]}`;
         if (symbol && NAZWANY_TEREN.test(kontekst) && !moj(kontekst)) return [];
-        if (DODATKI.test(kontekst) || INNY_WYMIAR.test(przed) || WARUNEK.test(przed)) return [];
+        const metry = /^[\d.,\s]+(?:m²|m2|m kw|ha\b)/i.test(t.slice(q.od));
+        // Przy dachu stromym gzyms jest niżej niż kalenica, a przy płaskim attyka to już szczyt budynku.
+        const oCzesci = /płaski/i.test(kontekst) ? kontekst.replace(/(?:gzyms|okap|attyk)\S*/gi, '') : kontekst;
+        if (DODATKI.test(oCzesci) || INNY_WYMIAR.test(przed) || (metry && WARUNEK.test(przed))) return [];
         // Pierwsza liczba zakresu „0,1–1,6” to minimum.
         const minTu = MINIMUM.test(przed) || /^\s*(?:[-–—÷]|do)\s*\d/.test(t.slice(q.do));
         const maksTu = MAKSIMUM.test(przed);
@@ -247,8 +286,11 @@ export function limityZTekstu(
         const maksCzolo = /maksymaln|\bmaks?\./i.test(czolo) || MAKSIMUM.test(koniecRodzica);
         if (rodzaj === 'gora' && (minTu || (!maksTu && minCzolo && !maksCzolo))) return [];
         if (rodzaj === 'dol' && maksTu && !minTu && !minCzolo) return [];
-        const wprost = trafnosc(kontekst, zabudowa);
-        const oCzym = wprost !== 1 ? wprost : trafnosc(`${zGory ? rodzic : ''} ${nadrzedne}`, zabudowa);
+        // O jakiej zabudowie mowa: najpierw słowa przy liczbie, potem punkt nadrzędny, na końcu początek tego samego punktu.
+        const oCzym =
+          [kontekst, `${zGory ? rodzic : ''} ${nadrzedne}`, t.slice(0, q.od)]
+            .map((x) => trafnosc(x, zabudowa))
+            .find((x) => x !== 1) ?? 1;
         return [
           {
             ...q,
@@ -297,7 +339,8 @@ export function limityZTekstu(
 
   /** Udział zapisany w procentach albo ułamkiem: „30%”, „0,30”. */
   const udzialy = (termin: RegExp, rodzaj: 'gora' | 'dol', skad: 'po' | 'przed'): Kandydat[] => {
-    const wProc = znajdz(termin, '(?:%|proc)', [0.5, 100], rodzaj, skad);
+    // „Minimum 0%” też jest ustaleniem planu: znosi zieleń wymaganą przez warunki techniczne.
+    const wProc = znajdz(termin, '(?:%|proc)', [rodzaj === 'dol' ? 0 : 0.5, 100], rodzaj, skad);
     if (wProc.length) return wProc;
     return znajdz(termin, BEZ_JEDNOSTKI, [0.005, 0.95], rodzaj, skad).map((k) => ({
       ...k,
@@ -356,11 +399,46 @@ export function limityZTekstu(
       ),
       'wiekszy',
     );
-  const parking = miejsca(lista, zabudowa);
-  // Bez paragrafu o tym terenie zostają tylko zasady parkowania, bo te są wspólne dla całego planu.
-  if (symbol && !w.znaleziono) return { limity: parking ? [parking] : [], wStrefie: [] };
+  const zakaz = zakazBudowy(lista);
+  const parking = miejsca(
+    lista.map((p) => ({ ...p, tekst: bezWyjatku(p.tekst) })),
+    zabudowa,
+  );
   if (parking) limity.push(parking);
-  return { limity, wStrefie };
+  // Sześć kondygnacji w 3,5 m: jedna z tych liczb dotyczy czegoś innego, a nie wiadomo która, więc odpadają obie.
+  const ile = (pole: PoleLimitu) => limity.find((l) => l.pole === pole)?.wartosc;
+  const [wys, kond] = [ile('wysokosc'), ile('kondygnacje')];
+  const sprzeczne = wys !== undefined && kond !== undefined && wys / kond < 2.3;
+  return {
+    limity: sprzeczne ? limity.filter((l) => l.pole !== 'wysokosc' && l.pole !== 'kondygnacje') : limity,
+    wStrefie,
+    ...(zakaz ? { zakaz } : {}),
+  };
+}
+
+/** Miejsce, w którym obowiązuje zakaz częściowy: pas przy drodze, strefa z rysunku, tył działki. */
+const CZESCIOWY = pl(
+  /stref\w*|(?<!\w)pas(?:ie|ach|em|y)?(?!\w)|odległoś|od strony|w granic\w+ (?:dział|z )|poza |pomiędzy|(?<!\w)między|przed |wzdłuż|części|odcink|lini\w* (?:zabudowy|energ|elektro|wysok)|sąsiedztw|podziemn|zasięg|oznaczon\w+ na rysunku|do czasu|kontenerow|tymczasow/i,
+);
+/** Zakaz stawiania budynków w zapisach terenu. Zakaz w samej strefie albo pasie nim nie jest. */
+function zakazBudowy(lista: Punkt[]): string | undefined {
+  for (const p of lista) {
+    // „Część terenów 8MN i 9MN leży na obszarze zagrożonym powodzią”: zakaz dotyczy tylko tej części.
+    if (!p.oTerenie || /częś\S+ (?:\S+ )?teren|narażon/i.test(p.naglowek ?? '')) continue;
+    const rodzic = p.nad[0] && /zakaz\S*(?: się)?:?\s*$|nie dopuszcza się:?\s*$/i.test(p.nad[0]) ? `${p.nad[0]} ` : '';
+    const m = ZAKAZ_BUDOWY.exec(`${rodzic}${p.tekst}`);
+    if (!m) continue;
+    const przed =
+      `${rodzic}${p.tekst}`
+        .slice(0, m.index)
+        .split(/[;.]\s/)
+        .at(-1) ?? '';
+    if ([przed, m[0], ...p.nad.filter((n) => n.length < 260)].some((x) => CZESCIOWY.test(x))) continue;
+    return jedenWiersz(`${rodzic}${p.tekst}`)
+      .replace(/^\S{1,4}[).]\s*/, '')
+      .slice(0, 260);
+  }
+  return undefined;
 }
 
 /** Miejsca postojowe: na mieszkanie albo dom, a dla usług i produkcji na 100 m². */
@@ -383,7 +461,16 @@ function miejsca(lista: Punkt[], z: Zabudowa): OdczytanyLimit | undefined {
     cytat: t.replace(/^\S{1,4}[).]\s*/, '').slice(0, 260),
   });
   const oMiejscach = lista
-    .map((p) => p.tekst)
+    // „1) liczbę miejsc do parkowania: a) mieszkaniowe – minimum 1,5 na każde mieszkanie”: miejsca są piętro wyżej.
+    .map((p) =>
+      !/miejsc|stanowisk/i.test(p.tekst) &&
+      /na każd\S* mieszkani/i.test(p.tekst) &&
+      /miejsc|stanowisk/i.test(p.nad[0] ?? '')
+        ? p.tekst.replace(/(\d(?:[.,]\d+)?)\s+(?=na każd)/i, '$1 miejsca ')
+        : p.tekst,
+    )
+    // „- dla sklepów 1 stanowisko na 20 m², - dla biur 3 na 100 m²”: każda funkcja osobno.
+    .flatMap((t) => t.split(/[,;:]\s+[-–•]\s+(?=(?:dla|na|w)\s)/))
     .filter((t) => /miejsc|stanowisk|m\. ?p\./i.test(t) && !/rower/i.test(t) && trafnosc(t, z));
   if (z === 'wielorodzinna' || TYPY_DOMOW[z]) {
     for (const t of oMiejscach) {
@@ -400,9 +487,21 @@ function miejsca(lista: Punkt[], z: Zabudowa): OdczytanyLimit | undefined {
   }
   // Biura, handel i magazyny mają w uchwałach osobne wskaźniki; ogólne „usługi” dopiero, gdy własnego nie ma.
   const wlasny = z === 'biurowa' ? /biur/i : z === 'handlowa' ? /handl|sprzedaż/i : /magazyn|skład/i;
-  for (const t of [...oMiejscach.filter((x) => wlasny.test(x)), ...oMiejscach.filter((x) => trafnosc(x, z) === 3)]) {
+  // Sklep, hotel i szkoła mają własne wskaźniki, które biura nie dotyczą. „Handel i usługi” to już zapis ogólny.
+  const SZCZEGOLNE =
+    /(?:usług\S*\s+)?(?:handl|sprzedaż|gastronom|hotel|restaurac|oświat|szk[oó]ł|zdrow|sport|kult)\S*/gi;
+  const cudzy = (x: string) =>
+    z === 'biurowa' &&
+    !/usług\S* inn\S* niż/i.test(x) &&
+    (/powierzchni\S* (?:sprzedaż|handl)/i.test(x) ||
+      (x.search(SZCZEGOLNE) >= 0 && !USLUGI.test(x.replace(SZCZEGOLNE, ''))));
+  for (const t of [
+    ...oMiejscach.filter((x) => wlasny.test(x)),
+    ...oMiejscach.filter((x) => trafnosc(x, z) === 3 && !cudzy(x)),
+  ]) {
+    // Z zakresu „od 10 do 23 miejsc” wymagana jest dolna granica.
     const m = new RegExp(
-      `${LICZBA}\\s*${MIEJSCE}[^.;]{0,80}?(?:na|/)\\s*(?:każde\\s+)?(\\d{1,2} ?\\d{0,3})\\s*(?:m²|m2)`,
+      `${LICZBA}(?:\\s*(?:do|[-–])\\s*\\d{1,3})?\\s*${MIEJSCE}(?:(?!miejsc|stanowisk)[^.;]){0,80}?(?:na|/)\\s*(?:każde\\s+)?(\\d{1,2} ?\\d{0,3})\\s*(?:m²|m2)`,
       'iu',
     ).exec(t);
     const na100 = m

@@ -92,7 +92,7 @@ export const ODCZYTAJ_RYSUNEK =
 /** Tereny, na których plan na ogół nie pozwala stawiać budynków. Od tego zależy, czy w ogóle warto liczyć PUM. */
 const NIEBUDOWLANE: [RegExp, string][] = [
   [/^KDW/, 'droga wewnętrzna'],
-  [/^(KD|KX|KP|KS|KR|KK|TK)/, 'droga, ciąg pieszy, parking albo kolej'],
+  [/^(KD|KX|KP|KS|KR|KK|TK|CP)/, 'droga, ciąg pieszy, parking albo kolej'],
   [/^ZL/, 'las'],
   [/^ZC/, 'cmentarz'],
   [/^ZD/, 'ogrody działkowe'],
@@ -124,8 +124,12 @@ const limitSlowem = (l: OdczytanyLimit): string =>
 
 /** Odczyt programu do porównania z tekstem. Ostatnie słowo ma uchwała, więc czat dostaje polecenie sprawdzenia. */
 export function opisOdczytu(o: OdczytLimitow, symbol: string): string | false {
-  if (!o.limity.length) return false;
+  const zakaz =
+    !!o.zakaz &&
+    `STOP: uchwała zakazuje stawiania budynków na terenie ${symbol}: „${o.zakaz}”. Sprawdź w tekście niżej, czy zakaz obejmuje całą działkę i jakie są wyjątki. Powiedz o tym użytkownikowi na początku i nie licz PUM, dopóki sam nie zdecyduje.`;
+  if (!o.limity.length) return zakaz;
   return linie(
+    zakaz,
     `Program odczytał dla ${symbol}: ${o.limity.map(limitSlowem).join('; ')}. Porównaj każdą liczbę z tekstem niżej; przy różnicy rację ma uchwała.`,
     o.wStrefie.length > 0 &&
       `Tylko w strefie z rysunku planu: ${o.wStrefie.map(limitSlowem).join('; ')}. Sprawdź na rysunku, czy działka w niej leży.`,

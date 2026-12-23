@@ -1,6 +1,8 @@
 # Jak podłączyć Działkowca
 
-Działkowiec jest serwerem MCP: programem, którego używa asystent AI. Sam nie ma okna, rozmawiasz z nim przez Claude, ChatGPT, Gemini albo inny program z obsługą MCP.
+Działkę sprawdzisz bez podłączania czegokolwiek na [dzialkowiec.wisnia.dev](https://dzialkowiec.wisnia.dev/sprawdz.html). Ten opis jest dla tych, którzy chcą rozmawiać o niej z asystentem AI.
+
+Działkowiec jest też serwerem MCP: programem, którego używa Claude, ChatGPT, Gemini i inne programy z obsługą MCP.
 
 Nie trzeba kluczy API ani konta w Działkowcu. Płacisz najwyżej za swojego asystenta, według jego cennika.
 
@@ -10,14 +12,25 @@ Nie trzeba kluczy API ani konta w Działkowcu. Płacisz najwyżej za swojego asy
 | Claude Code | [jedna komenda](#claude-code) | Node 20+ |
 | Gemini CLI, Antigravity | [jedna komenda](#gemini-cli-i-antigravity) | Node 20+ |
 | VS Code, Cursor i inne | [wpis w pliku JSON](#vs-code-cursor-i-inne) | Node 20+ |
-| Claude w przeglądarce i na telefonie | [własny serwer](#własny-serwer) | serwer z HTTPS |
-| ChatGPT | [tunel albo własny serwer](#chatgpt) | plan Business, Enterprise albo Edu |
+| Claude w przeglądarce i na telefonie | [adres publicznego serwera](#publiczny-serwer) | nic więcej |
+| ChatGPT | [adres publicznego serwera](#chatgpt) | plan Business, Enterprise albo Edu |
+| zespół, dane tylko u siebie | [własny serwer](#własny-serwer) | serwer z HTTPS |
 
 W przykładach powtarza się adres paczki z najnowszego wydania:
 
 ```text
 https://github.com/wisniabobo/dzialkowiec-mcp/releases/latest/download/dzialkowiec-mcp.tgz
 ```
+
+## Publiczny serwer
+
+```text
+https://dzialkowiec.wisnia.dev/mcp
+```
+
+W Claude (przeglądarka i telefon, także plan bezpłatny z jednym łącznikiem): **Customize → Connectors → + Add → Add custom connector**, wklej adres, bez logowania.
+
+To wspólny, darmowy serwer z limitem zapytań i bez gwarancji działania. Nie zapisuje adresów IP ani tego, kto o co pyta; raporty kasuje po dobie. Do pracy w firmie lepiej postawić [własny](#własny-serwer) albo używać paczki na komputerze: wtedy numery działek idą tylko do urzędowych rejestrów.
 
 ## Claude Desktop
 
@@ -74,7 +87,9 @@ VS Code wymaga jeszcze pola `"type": "stdio"` obok `command`.
 
 ## ChatGPT
 
-Własne serwery MCP działają w ChatGPT na stronie (nie w telefonie), w planach Business oraz Enterprise i Edu. W Business dodaje je administrator albo właściciel. ChatGPT nie łączy się wprost z programem na Twoim komputerze, są więc dwie drogi.
+Własne serwery MCP działają w ChatGPT na stronie (nie w telefonie), w planach Business oraz Enterprise i Edu. W Business dodaje je administrator albo właściciel. Są trzy drogi.
+
+**Publiczny serwer.** **Plugins → + → Add custom MCP server**, adres `https://dzialkowiec.wisnia.dev/mcp`, „No authentication”.
 
 **Tunel OpenAI**, bez wystawiania czegokolwiek do internetu. Utwórz tunel w [ustawieniach platformy](https://platform.openai.com/settings/organization/tunnels), pobierz [tunnel-client](https://github.com/openai/tunnel-client/releases/latest) i uruchom:
 
@@ -110,7 +125,13 @@ npx -y https://github.com/wisniabobo/dzialkowiec-mcp/releases/latest/download/dz
 
 Przed serwerem postaw coś, co obsługuje HTTPS na porcie 443 (Caddy, nginx, Cloudflare Tunnel).
 
-W Claude (przeglądarka i telefon, także plan bezpłatny z jednym łącznikiem): **Customize → Connectors → + Add → Add custom connector**, adres `https://twoj-adres/mcp`, logowanie „API key”, wysyłanie jako „Authorization: Bearer” i Twój token.
+W Claude adres to `https://twoj-adres/mcp`, logowanie „API key”, wysyłanie jako „Authorization: Bearer” i Twój token.
+
+Ze stroną „Sprawdź działkę” i nginx na Ubuntu: skrypt [wdrozenie/wdroz.sh](../wdrozenie/wdroz.sh) zakłada osobnego użytkownika, ogranicza usłudze procesor i pamięć, zdobywa certyfikat, a gdy nowe wydanie nie wstanie, wraca do poprzedniego.
+
+```bash
+wdrozenie/wdroz.sh root@twoj-serwer dzialki.example.pl
+```
 
 | Zmienna | Znaczenie | Domyślnie |
 | --- | --- | --- |
@@ -118,11 +139,15 @@ W Claude (przeglądarka i telefon, także plan bezpłatny z jednym łącznikiem)
 | `DZIALKOWIEC_TOKEN` | wymagany token; ustaw go zawsze, gdy serwer widać z internetu | brak |
 | `DZIALKOWIEC_ADRES_PUBLICZNY` | adres w linkach do raportów | adres lokalny |
 | `DZIALKOWIEC_LIMIT` | zapytań na minutę z jednego IP | `90` |
+| `DZIALKOWIEC_STRONA` | katalog ze stroną (`strona/gotowa`); włącza stronę i jej API | brak |
+| `DZIALKOWIEC_PROCESY` | ile procesów obsługuje zapytania | `1` |
+| `DZIALKOWIEC_PAMIEC` | katalog na teksty uchwał i raporty; pusta wartość wyłącza pamięć na dysku | katalog tymczasowy |
+| `DZIALKOWIEC_MAKS_PLIK_MB` | największa uchwała, jaką warto pobrać | `100` |
 | `DZIALKOWIEC_KATALOG` | gdzie zapisywać raporty (tryb lokalny) | `~/Dzialkowiec` |
 | `DZIALKOWIEC_STOPKA_AI` | `nie` usuwa wzmiankę o AI z wyników i plików | `tak` |
 | `DZIALKOWIEC_TIMEOUT_MS` | ile czekać na odpowiedź urzędowego serwera | `12000` |
 
-W trybie HTTP raporty leżą w pamięci serwera przez dobę, pod adresem nie do odgadnięcia. Prośba o sprawdzenie danych zostaje w plikach zawsze, także po wyłączeniu wzmianki o AI.
+W trybie HTTP raporty leżą na serwerze przez dobę, pod adresem nie do odgadnięcia. Prośba o sprawdzenie danych zostaje w plikach zawsze, także po wyłączeniu wzmianki o AI.
 
 ## Gdy coś nie działa
 

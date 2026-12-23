@@ -16,6 +16,10 @@ export interface Uchwala {
   skan?: boolean;
   /** Projekt, a nie uchwała: nie obowiązuje. */
   projekt?: boolean;
+  /** Tekst z błędami rozpoznawania albo bez polskich liter. Program nie bierze z niego liczb, czyta go czat. */
+  uszkodzony?: boolean;
+  /** Tekst kolejnych stron uszkodzonego pliku: po nim widać, którą stronę pokazać jako obraz. */
+  stronami?: string[];
 }
 
 export interface ZnalezioneZapisy {
@@ -43,7 +47,8 @@ export async function znajdzZapisy(
   const start = await pobierz(url);
   let skan = start.skan ? start : undefined;
   let naj = { u: start, w: wyciagZUchwaly(start.tekst, symbol) };
-  const gotowe = () => naj.w.znaleziono && !naj.u.projekt;
+  const pewna = (u: Uchwala) => !u.projekt && !u.uszkodzony;
+  const gotowe = () => naj.w.znaleziono && pewna(naj.u);
   const kolejka = [
     ...adresyDziennika(start.tekst)
       .slice(0, 2)
@@ -66,7 +71,7 @@ export async function znajdzZapisy(
     if (r.dane.skan) skan ??= r.dane;
     const w = wyciagZUchwaly(r.dane.tekst, symbol);
     const lepszy = naj.w.znaleziono
-      ? w.znaleziono && !!naj.u.projekt && !r.dane.projekt
+      ? w.znaleziono && !pewna(naj.u) && pewna(r.dane)
       : w.znaleziono || w.tresc.length > naj.w.tresc.length;
     if (lepszy) naj = { u: { ...r.dane, pliki: start.pliki }, w };
     // Podstrona z załącznikiem jest tak samo obiecująca, jak odnośnik, który do niej prowadził.
@@ -83,7 +88,7 @@ const MIESIAC = 30 * 24 * 3_600_000;
 
 /** Tekst uchwały z pliku albo strony. Pliki PDF zostają w pamięci na dysku, strony czytamy za każdym razem. */
 export async function wczytajUchwale(url: string): Promise<Uchwala> {
-  const klucz = `uchwala-1:${url}`;
+  const klucz = `uchwala-2:${url}`;
   const byla = await zPamieci<Uchwala>(klucz, MIESIAC);
   if (byla) return byla;
   const u = await pobierzUchwale(url);
@@ -101,7 +106,15 @@ async function pobierzUchwale(url: string): Promise<Uchwala> {
     const krzaki = tekst.length > 2000 && !/zabudow|teren|uchwa|przeznacz/i.test(tekst);
     if (krzaki || tekst.replace(/\s/g, '').length < 60 * Math.min(totalPages, 5))
       return { url: koncowy, tekst: '', strony: totalPages, pliki: [], skan: true };
-    return { url: koncowy, tekst: wyczysc(tekst), strony: totalPages, pliki: [], projekt: czyProjekt(tekst) };
+    const czysty = wyczysc(tekst);
+    return {
+      url: koncowy,
+      tekst: czysty,
+      strony: totalPages,
+      pliki: [],
+      projekt: czyProjekt(tekst),
+      ...(uszkodzonyTekst(czysty) ? { uszkodzony: true, stronami: text.map((x) => x.replace(/\s+/g, ' ')) } : {}),
+    };
   }
   if (/html|xml|text/i.test(typ)) {
     const kodowanie =
@@ -129,6 +142,26 @@ async function pobierzUchwale(url: string): Promise<Uchwala> {
     };
   }
   throw new BladZrodla('Uchwała', `nieobsługiwany format pliku (${typ || 'nieznany'})`, 415);
+}
+
+/**
+ * Tekst, w którym nie można ufać liczbom: rozpoznany ze skanu („rea7izacji”, „25%o”) albo bez polskich liter
+ * („wrze nia”). W dobrym pliku takich zlepków jest mniej niż 1 na 5000 słów, a polskich liter ponad 3%.
+ */
+export function uszkodzonyTekst(t: string): boolean {
+  const slowa = t.match(/[\p{L}\d]+/gu) ?? [];
+  if (slowa.length < 400) return false;
+  const zepsute = slowa.filter((s) => /\p{Ll}{2}[\p{Lu}\d]\p{Ll}{2}/u.test(s)).length;
+  const polskie = t.match(/[ąćęłńóśźż]/giu)?.length ?? 0;
+  return zepsute > Math.max(5, slowa.length / 500) || polskie / (t.match(/\p{L}/gu)?.length ?? 1) < 0.015;
+}
+
+/** Strony uszkodzonego pliku, na których najpewniej są zapisy o terenie: ta, gdzie symbol pada najczęściej, i następna. */
+export function stronyTerenu(u: Uchwala, symbol: string): number[] {
+  const w = new RegExp(wzorSymbolu(symbol).source, 'gu');
+  const ile = (u.stronami ?? []).map((s) => (s.match(w)?.length ?? 0) * (/przeznacz|zabudow/i.test(s) ? 2 : 1));
+  const naj = ile.indexOf(Math.max(0, ...ile));
+  return naj < 0 || !ile[naj] ? [] : [naj + 1, naj + 2].filter((n) => n <= (u.strony ?? 0));
 }
 
 /** „zobacz zobacz załącznik” → „zobacz załącznik”: ikona i podpis odnośnika często mają ten sam tekst. */
@@ -204,11 +237,19 @@ function wyczysc(t: string): string {
   );
 }
 
-/** Symbol terenu bywa pisany „1MW”, „1 MW”, „1.MW” albo „MW.1”. Dopasowanie nie łapie „11MW” ani „1MWU”. */
+/**
+ * Symbol terenu bywa pisany „1MW”, „1 MW”, „1.MW” albo „MW.1”. Dopasowanie nie łapie „11MW”, „1MWU” ani symboli
+ * złożonych: „1MN-U”, „1MNW-MWW” i „2U,MN” to inne tereny niż „1MN”, „1MNW” i „2U”.
+ */
 export function wzorSymbolu(symbol: string): RegExp {
-  const czesci = symbol.trim().match(/\d+|[A-ZŁŚŻ]+[a-ząćęłńóśźż]*|[^\sA-Za-z\d.]/g) ?? [symbol];
+  const czesci = symbol.trim().match(/\d+|\p{Lu}+\p{Ll}*|\p{Ll}+|[^\s\p{L}\d.]/gu) ?? [symbol];
   const srodek = czesci.map((c) => c.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('[\\s.\\-]*');
-  return new RegExp(`(?<![\\p{L}\\d])${srodek}(?![\\p{L}\\d])(?!\\.\\d)`, 'u');
+  // Same litery („MW”) to nie „MW-1” ani „MW.1”.
+  const numer = /\d/.test(symbol) ? '' : '(?![-–.]?\\d)';
+  return new RegExp(
+    `(?<![\\p{L}\\d])(?<!\\p{Lu}[-–/,])${srodek}(?![\\p{L}\\d])(?!\\.\\d)(?![-–/,]\\p{Lu})${numer}`,
+    'u',
+  );
 }
 
 /** Czy tekst mówi o zakresie, do którego należy symbol: „MW.1–MW.21” obejmuje MW.5, a „od 1MN do 6MN” 4MN. */
@@ -242,6 +283,24 @@ export function wZakresie(t: string, symbol: string): boolean {
   );
 }
 
+/**
+ * Rozpoznaje teren w tekście: po symbolu, w zakresie „1MN–9MN” albo po symbolu całej grupy, bo „w terenach MN”
+ * dotyczy także 4MN. Liczba pojedyncza („dla terenu U”) to już osobny teren, a nie grupa.
+ */
+export function oTerenie(symbol: string): { wprost: (t: string) => boolean; dotyczy: (t: string) => boolean } {
+  const s = symbol.replace(/\s/g, '');
+  const wzor = wzorSymbolu(symbol);
+  const litery = s.match(/^\d+\.?(\p{L}.*)$/u)?.[1] ?? s.match(/^(.*\p{L})[-–.]?\d+$/u)?.[1];
+  const grupa = litery
+    ? new RegExp(
+        `(?:[Tt]eren(?:y|ów|om|ach|ami)|symbolami)[^.;:]{0,120}?(?<!\\d[a-z]?[-–.\\s]?)${wzorSymbolu(litery).source}(?!\\s\\d)`,
+        'u',
+      )
+    : null;
+  const wprost = (t: string) => wzor.test(t) || wZakresie(t, symbol);
+  return { wprost, dotyczy: (t) => wprost(t) || !!grupa?.test(t) };
+}
+
 /** „Do czterech kondygnacji” → „do 4 kondygnacji”. Jedynki nie ruszamy: „na jednej kondygnacji” to nie limit. */
 const SLOWNIE =
   'dwóch|dwie|dwu|trzech|trzy|czterech|cztery|pięciu|pięć|sześciu|sześć|siedmiu|siedem|ośmiu|osiem|dziewięciu|dziewięć|dziesięciu|dziesięć';
@@ -259,16 +318,21 @@ const CYFRY: Record<string, number> = Object.fromEntries(
   ].flatMap((s, i) => s.map((x) => [x, i + 2])),
 );
 export const cyframi = (t: string): string =>
-  t.replace(new RegExp(`(?<!\\p{L})(${SLOWNIE})(?=\\s+(?:(?:pełn|now|nadziemn)\\p{L}+\\s+)?kondygnacj)`, 'giu'), (x) =>
-    String(CYFRY[x.toLowerCase()] ?? x),
-  );
+  t
+    .replace(new RegExp(`(?<!\\p{L})(${SLOWNIE})(?=\\s+(?:(?:pełn|now|nadziemn)\\p{L}+\\s+)?kondygnacj)`, 'giu'), (x) =>
+      String(CYFRY[x.toLowerCase()] ?? x),
+    )
+    // Przy miejscach postojowych jedynka jest już wskaźnikiem: „jedno stanowisko na jedno mieszkanie”.
+    .replace(new RegExp(`(?<!\\p{L})(jedno|jednego|półtora|${SLOWNIE})(?=\\s+(?:miejsc|stanowisk))`, 'giu'), (x) =>
+      /^jedn/i.test(x) ? '1' : /^pół/i.test(x) ? '1,5' : String(CYFRY[x.toLowerCase()] ?? x),
+    );
 
 /** `\w` w JavaScripcie nie zna polskich liter: gubi „ó” w „terenów” i „ć” w „wysokość”. Tu już je zna. */
 export const pl = (r: RegExp): RegExp => new RegExp(r.source.replaceAll('\\w', '[\\p{L}\\d]'), `${r.flags}u`);
 
 /** Zapis z liczbą, który da się wpisać do obliczeń. „Niska intensywność” w nazwie terenu nim nie jest. */
 const LIMIT = pl(
-  /(wskaźnik\w* intensywności|intensywnoś\w+ zabudowy)[^§]{0,120}?\d|(wysokoś\w+|biologicznie czynn|powierzchni\w* zabudowy|kondygnacj)[^§]{0,200}?\d+([.,]\d+)?\s*(%|m\b|m²|m2|kondygn)/i,
+  /(wskaźnik\w* intensywności|intensywnoś\w+ zabudowy)[^§]{0,120}?\d|(wysokoś\w+|biologicznie czynn|(?:powierzchni|procent|wskaźnik|udział)\w* zabudowy|kondygnacj)[^§]{0,200}?\d+([.,]\d+)?\s*(%|m\b|m²|m2|kondygn)/i,
 );
 const WYSOKOSC = /wysokoś[^§]{0,200}?\d+([.,]\d+)?\s*m\b/i;
 const INTENSYWNOSC = pl(/intensywnoś\w* zabudowy[^§]{0,160}?\d|powierzchni\w* zabudowy[^§]{0,200}?\d+\s*%/i);
@@ -279,6 +343,15 @@ const WSKAZNIK_MIEJSC =
   /\d[^§;]{0,60}?(miejsc|stanowisk|m\. ?p\.)[^§;]{0,60}?\bna\s+(każd|jed|1 |\d+)|(miejsc|stanowisk)[^§;]{0,80}?\d[^§;]{0,30}?\bna\s+(każd|jed|1 |\d+)/i;
 /** Funkcje, o które chodzi przy koncepcji; żłobki i cmentarze pomijamy. */
 const FUNKCJA = /mieszkan|jednorodzinn|wielorodzinn|biur|handl|sprzedaż|usług|magazyn|produkc/i;
+
+/**
+ * Zakaz stawiania budynków: „zakaz lokalizacji nowych budynków na działce”, „zakazuje się zabudowy”. Zakaz częściowy
+ * („budynków gospodarczych”, „zabudowy balkonów”, „zabudowy w pasie 10 m”) nim nie jest, dlatego po rzeczowniku
+ * musi kończyć się zdanie albo zaczynać wyjątek.
+ */
+export const ZAKAZ_BUDOWY = pl(
+  /(?:zakaz(?:uje|ano)?|nie dopuszcza|nie zezwala|wyklucza)(?: się)?(?: na)?:?\s+(?:[-–•]\s+|[a-z]\)\s+|\d\)\s+)?(?:(?:lokaliz\w+|lokacji|budow[ya]|sytuowania|realizacj[ię]|wznoszenia|wprowadzania|stawiania|możliwoś\w+)\s+){0,2}(?:(?:now\w+|jakich\w+|wszel\w+|wszystkich|trwałych|trwałej)\s+){0,2}(?:zabudow[yę]|zabudowywania|budynków|obiektów kubaturowych|obiektów budowlanych)(?:\s+(?:kubaturow\w+|budynkami|terenu|terenów|działki|działek|na (?:tym |całym |przedmiotowym )?(?:terenie|działce|działkach|obszarze))){0,2}\s*(?:[;.]|,?\s+(?:za?\s+)?(?:wyjątkiem|wyłączeniem)|,?\s+oprócz|$)/i,
+);
 
 /** Punkty wyliczenia: „1)”, „a)”, a wyżej ustęp „1.” i paragraf. Im niższy numer, tym wyższy poziom. */
 export const poziom = (l: string): number => {
@@ -293,7 +366,7 @@ export const poziom = (l: string): number => {
 /** Symbol w tekście: „MW.1”, „12MN/U”, „105.03-MW1”, „1Kz-MN”. Zwykłe słowo pisane wielką literą nim nie jest. */
 const SYMBOL_W_TEKSCIE = '(?:\\d[\\d.]{0,7}[-_.\\s]?)?[A-ZŁŚŻ]{1,5}[a-z]{0,2}(?![\\p{L}\\d]*[a-ząćęłńóśźż])';
 export const NAZWANY_TEREN = new RegExp(
-  `(?:(?:[Tt]eren|[Oo]bszar)\\p{L}*:?\\s+(?:o?znaczon\\p{L}+\\s+)?(?:na rysunku planu\\s+)?(?:symbol\\p{L}*:?\\s+)?|symbol\\p{L}*:?\\s+)(?:od\\s+)?${SYMBOL_W_TEKSCIE}`,
+  `(?:(?:[Tt]eren|[Oo]bszar)\\p{L}*:?\\s+(?:o?znaczon\\p{L}+\\s+)?(?:na rysunku planu\\s+)?(?:symbol\\p{L}*:?\\s+)?|symbol\\p{L}*:?\\s+)(?:od\\s+)?(?:\\d{1,3}\\s?[-–—]\\s?)?${SYMBOL_W_TEKSCIE}`,
   'u',
 );
 /** Punkt, który zaczyna się od symbolu: „b) 34MW,U i 35MW,U – do czterech kondygnacji”. */
@@ -304,6 +377,22 @@ export const WYJATEK = pl(
   /(wyjątkiem|wyłączeniem|oprócz|poza|nie dotycz\w+|inn\w+ niż)\s+(\w+\s+){0,3}([Tt]eren|[Oo]bszar|\d{0,3}[A-ZŁŚŻ]{1,5}[.\d])|pozostał\w+ ([Tt]eren|[Oo]bszar)/,
 );
 
+/** Ustęp, od którego zaczynają się zapisy terenu, a nie taki, który tylko go wspomina („dojazd z terenu 1KDD”). */
+const OTWIERA_TEREN = new RegExp(
+  `^\\s*\\.?\\d*[a-z]?\\.\\s*(?:Przeznaczenie terenu:?\\s*)?(?:Dla|Na|W|[TO]\\p{L}+|Wyznacza się|Ustala się)\\s?.{0,120}?${NAZWANY_TEREN.source}`,
+  'u',
+);
+/** Wzmianka o drodze albo sąsiedzie w nagłówku ustępu: „8. Obsługa komunikacyjna z ciągu pieszo-jezdnego 3CPJ”. */
+const MIMOCHODEM = pl(
+  /^\s*(?:§ ?\d+[a-z]?\.?\s*)?(?:\d+[a-z]?\.\s*)?(?:obsług\w* komunikacyjn|dostępnoś|powiązani|dojazd|dojści|staw(?:k|ek)|wysokość staw|opłat)/i,
+);
+/** Stawka opłaty planistycznej („w wysokości 30%”) to nie limit zabudowy. */
+const bezOplat = (p: string): string =>
+  p.replace(/[^.;]*(?:staw(?:k|ek)|wzrost\p{L}* wartości|opłat\p{L}* planistyczn)[^.;]*/giu, ' ');
+
+/** „§ 30. 1. Dla terenu 1ZP…” dzielimy na paragraf i ustęp, żeby ustęp 25. o innym terenie nie wyglądał na jego część. */
+const zUstepami = (p: string): string => p.replace(/^(§ ?\d+[a-z]?\.?)\s+(?=\d+[a-z]?\.\s)/, '$1\n');
+
 /**
  * Usuwa z paragrafu ustępy i punkty, które wprost mówią o innych terenach: „a) w terenach MW.1, MW.2: 16 m”.
  * Zostaje wszystko, co dotyczy wskazanego terenu albo wszystkich.
@@ -311,16 +400,30 @@ export const WYJATEK = pl(
 function tylkoTenTeren(p: string, dotyczy: (t: string) => boolean): string {
   const linie = p.split('\n').filter((l) => !/^[\s–—_-]*$/.test(l));
   let pomijany = 9;
+  // Ustęp bez symbolu ciągnie temat poprzedniego: „1. Dla terenu 2MN…: 2. Ustala się wysokość do 9 m”. Dzieje się tak
+  // tylko wtedy, gdy cudzy teren otwiera cały paragraf. Wtrącony ustęp o sąsiedzie nie zmienia tematu dalszych.
+  let oInnym = false;
+  let otwieraInny: boolean | undefined;
   return linie
     .filter((l, i) => {
       const n = poziom(l);
+      if (n === 0) {
+        oInnym = false;
+        otwieraInny = undefined;
+      }
       if (n > 0 && n < 9 && n <= pomijany) {
         // Punkt ciągnie się do następnego numeru; lista symboli bywa złamana na kilka wierszy.
         let k = i + 1;
         while (k < linie.length && k < i + 6 && poziom(linie[k] as string) === 9) k++;
         const punkt = linie.slice(i, k).join(' ').slice(0, 320);
         const nazwany = NAZWANY_TEREN.test(punkt) || ZACZYNA_SYMBOLEM.test(punkt);
-        pomijany = nazwany && !WYJATEK.test(punkt) && !dotyczy(punkt) ? n : 9;
+        const cudzy = nazwany && !WYJATEK.test(punkt) && !dotyczy(punkt);
+        if (n === 1) {
+          const otwiera = OTWIERA_TEREN.test(punkt);
+          otwieraInny ??= otwiera && cudzy;
+          if (otwiera) oInnym = cudzy && otwieraInny;
+        }
+        pomijany = cudzy || (n === 1 && !nazwany && oInnym) ? n : 9;
       } else if (n === 0) pomijany = 9;
       return pomijany === 9;
     })
@@ -347,23 +450,50 @@ function bezUwag(tekst: string): string {
   return uwagi ? tekst.slice(0, koniec + uwagi.index) : tekst;
 }
 
+/** Zapisy jednego terenu w osobnej karcie: „10. KARTA TERENU NR 010 1) SYMBOL I NR TERENU: 5U”. */
+const KARTA = /^\s*(?:\d+[.)]\s*)?KARTA TERENU(?!\p{L})/u;
+
 /** Zdanie otwierające ustęp: do pierwszego punktu wyliczenia albo następnego ustępu. */
 export function naglowek(u: string): string {
+  // Symbol stoi w karcie w jednym z pierwszych wierszy, przed przeznaczeniem.
+  if (KARTA.test(u))
+    return (
+      u
+        .slice(0, 700)
+        .split(/przeznaczeni/i)[0]
+        ?.replace(/\n/g, ' ') ?? ''
+    );
   const [pierwszy = '', drugi = ''] = u.split(/\n(?=\s*(?:\d+[a-z]?[.)]|[a-ząćęłńóśźż]{1,2}\)|[-–•])\s)/);
   return (pierwszy.length < 40 ? `${pierwszy} ${drugi}` : pierwszy).slice(0, 1500);
 }
 
+/** Tyle znaków wyciągu czeka na zasady parkowania. */
+const NA_PARKING = 1300;
+const ustepy = (p: string): string[] => p.split(/\n(?=\s*\d+[a-z]?\.\s)/);
+
 /** Z całej uchwały wybiera to, co potrzebne do obliczeń: ustalenia dla terenu i zasady parkowania. */
 export function wyciagZUchwaly(tekst: string, symbol: string | undefined, maks = 6000): WyciagUchwaly {
   // Strona urzędu bez ani jednego paragrafu to tylko menu i odnośniki.
-  if (!/§ ?\d/.test(tekst)) return { tresc: okolice(tekst, symbol), znaleziono: false, symbole: [], czesci: [] };
-  const paragrafy = bezUwag(tekst)
-    .split(/\n(?=\s*§ ?\d+[a-z]?\.?)/)
-    .map((p) => p.trim());
+  if (!/§ ?\d|KARTA TERENU/.test(tekst))
+    return { tresc: okolice(tekst, symbol), znaleziono: false, symbole: [], czesci: [] };
+  const { wprost, dotyczy } = symbol ? oTerenie(symbol) : { wprost: () => false, dotyczy: () => false };
+  const surowe = bezUwag(tekst)
+    .split(/\n(?=\s*(?:§ ?\d+[a-z]?\.?|(?:\d+[.)]\s*)?KARTA TERENU(?!\p{L})))/u)
+    .map((p) => zUstepami(p.trim()));
+  // „§ 22. Dla terenu, o którym mowa w § 21, ustala się…”: dopisujemy w nawiasie symbol, o który chodzi.
+  const paragrafy = surowe.map((p) =>
+    p.replace(
+      /^(§[\s\S]{0,160}?teren\p{L}*,? o któr\p{L}+ mowa w § ?(\d+[a-z]?))(?![\d\p{L}])/u,
+      (calosc, _, nr: string) => {
+        const cel = surowe.find((x) => new RegExp(`^§ ?${nr}(?![\\d\\p{L}])`, 'u').test(x));
+        return symbol && cel && dotyczy(naglowek(cel)) ? `${calosc} [${symbol}]` : calosc;
+      },
+    ),
+  );
   const symbole = [
     ...new Set(
       tekst.match(
-        /(?<![\p{L}\d.])\d{0,3}\.?(?:MW|MN|MU|MNU|MWU|UM|U|UP|ZP|MM)[a-z]?(?:[/-][A-Z]{1,3}[a-z]?)?(?:\.?\d{1,3})?(?![\p{L}\d])/gu,
+        /(?<![\p{L}\d.])(?:\d{1,3}[. ]?)?(?:MW|MN|MU|MNU|MWU|MWW|MNW|MWN|UM|U|UP|UO|UH|UMW|P|ZP|MM)[a-z]?(?:\([a-z,]+\)|(?:[/,-][A-Z]{1,3}[a-z]?){1,2})?(?:\.?\d{1,3})?(?![\p{L}\d])/gu,
       ) ?? [],
     ),
   ]
@@ -378,26 +508,52 @@ export function wyciagZUchwaly(tekst: string, symbol: string | undefined, maks =
     dlugosc += s.length;
   };
   let znaleziono = false;
+  /** Paragraf zaczyna się od innego terenu, więc jego zasady nie są wspólne. */
+  const oInnym = (p: string) =>
+    !!symbol && (KARTA.test(p) || NAZWANY_TEREN.test(naglowek(p).slice(0, 400))) && !dotyczy(naglowek(p));
   if (symbol) {
-    const w = wzorSymbolu(symbol);
-    const dotyczy = (p: string) => w.test(p) || wZakresie(p, symbol);
     const trafione = paragrafy.filter(dotyczy).map((p) => tylkoTenTeren(p, dotyczy));
-    const maLimit = (p: string) => LIMIT.test(cyframi(p));
+    const maLimit = (p: string) => LIMIT.test(cyframi(bezOplat(p))) || ZAKAZ_BUDOWY.test(p.replace(/\s+/g, ' '));
     // Paragraf jest o tym terenie, gdy wymienia go w nagłówku swoim albo ustępu. Sama wzmianka w środku
     // („garaż wspólny z terenem 1MW”) nie wystarcza, bo limity obok dotyczą wtedy czegoś innego.
-    const oTerenie = trafione.filter(
-      (p) => maLimit(p) && p.split(/\n(?=\s*\d+[a-z]?\.\s)/).some((u) => dotyczy(naglowek(u))),
+    const wNaglowku = trafione.filter(
+      (p) => maLimit(p) && ustepy(p).some((u) => dotyczy(naglowek(u)) && !MIMOCHODEM.test(naglowek(u))),
     );
-    const wWierszu = trafione.filter(
-      (p) =>
-        !oTerenie.includes(p) &&
-        maLimit(p) &&
-        p.split('\n').some((l) => dotyczy(l) && /[:–-]\s*\d+([.,]\d+)?/.test(l.replace(w, ''))),
-    );
-    const glowne = [...oTerenie, ...wWierszu];
+    /** „2) dla terenów HZP/1 MW, HZP/2 MW:” z limitami w podpunktach albo „- MW.1: 16 m” w jednym wierszu. */
+    const wPunkcie = (p: string): boolean => {
+      const l = p.split('\n');
+      return l.some((x, i) => {
+        if (dotyczy(x) && /[:–-]\s*\d+([.,]\d+)?/.test(x.replace(wzorSymbolu(symbol), ''))) return true;
+        const n = poziom(x);
+        if (n < 2 || n > 3) return false;
+        const koniec = (warunek: (m: number) => boolean) => {
+          const k = l.slice(i + 1).findIndex((y) => warunek(poziom(y)));
+          return l.slice(i, k < 0 ? undefined : i + 1 + k).join('\n');
+        };
+        const czolo = koniec((m) => m < 9);
+        return NAZWANY_TEREN.test(czolo) && dotyczy(czolo) && maLimit(koniec((m) => m <= n));
+      });
+    };
+    const wWierszu = trafione.filter((p) => !wNaglowku.includes(p) && maLimit(p) && wPunkcie(p));
+    // Najpierw paragraf właśnie o tym terenie i z największą liczbą limitów, potem zasady dla całej grupy terenów.
+    const waga = (p: string): number =>
+      (wprost(naglowek(p)) ? 4 : 0) +
+      (ustepy(p).some((u) => wprost(naglowek(u))) ? 2 : 0) +
+      [WYSOKOSC, INTENSYWNOSC, /biologicznie[^§]{0,120}?\d+\s*%/i, /kondygnacj/i].filter((r) => r.test(cyframi(p)))
+        .length;
+    const glowne = [
+      ...wNaglowku
+        .map((p) => ({ p, w: waga(p) }))
+        .sort((a, b) => b.w - a.w)
+        .map((x) => x.p),
+      ...wWierszu,
+    ];
     znaleziono = glowne.length > 0;
-    for (const p of (glowne.length ? glowne : trafione).slice(0, 4))
-      dodaj(skrocParagraf(p, glowne.length ? 4200 : 900), true);
+    for (const p of (glowne.length ? glowne : trafione).slice(0, 4)) {
+      // Reszta miejsca należy się zasadom parkowania, które prawie zawsze stoją w osobnym paragrafie.
+      const wolne = limitCalosci - NA_PARKING - dlugosc;
+      if (wolne > 500) dodaj(skrocParagraf(p, glowne.length ? Math.min(4200, wolne - 40) : 900), true);
+    }
     // Starsze plany podają wysokość albo intensywność w osobnym paragrafie, wspólnym dla wielu terenów.
     const brakuje = [WYSOKOSC, INTENSYWNOSC].filter((r) => !glowne.some((p) => r.test(p)));
     if (znaleziono && brakuje.length)
@@ -405,16 +561,22 @@ export function wyciagZUchwaly(tekst: string, symbol: string | undefined, maks =
         .filter(
           (x) =>
             !dotyczy(x) &&
-            !NAZWANY_TEREN.test(x.slice(0, 260)) &&
+            !oInnym(x) &&
+            !/istniejąc/i.test(naglowek(x).slice(0, 400)) &&
+            // „Dla terenu, o którym mowa w § 21”: to też cudzy teren, tylko bez symbolu.
+            !/teren\S* o któr\S+ mowa w § ?\d/i.test(x.slice(0, 200).replace(',', '')) &&
             !/emitor|ogrzewan|reklam|ogrodze|szyld/i.test(x.slice(0, 700)) &&
             brakuje.some((r) => r.test(x)),
         )
         .slice(0, 2))
-        dodaj(skrocParagraf(p, 1200));
+        dodaj(skrocParagraf(tylkoTenTeren(p, dotyczy), 1200));
   }
   // Bez trafionego terenu nie zalewamy modelu treścią: wystarczą zasady ogólne i lista symboli.
   if (!znaleziono) limitCalosci = Math.min(maks, 2600);
-  for (const p of paragrafy.filter((x) => WSKAZNIK_MIEJSC.test(x) && FUNKCJA.test(x)).slice(0, 2)) dodaj(parkowanie(p));
+  for (const p of paragrafy
+    .filter((x) => WSKAZNIK_MIEJSC.test(cyframi(x)) && FUNKCJA.test(x) && !oInnym(x))
+    .slice(0, 2))
+    dodaj(parkowanie(symbol ? tylkoTenTeren(p, dotyczy) : p));
   if (!symbol || !znaleziono)
     for (const p of paragrafy.filter((x) => LIMIT.test(x)).slice(0, 4)) dodaj(skrocParagraf(p, 900));
   return { tresc: czesci.map((c) => c.tekst).join('\n\n'), znaleziono, symbole, czesci };
@@ -450,11 +612,19 @@ function bezPobocznych(p: string): string {
       continue;
     }
     stos = stos.filter((i) => (wezly[i]?.n ?? 9) < n);
-    wezly.push({ n, tekst: l, nad: [...stos], zostaje: n === 0 });
+    // Początek zostaje zawsze, bo to on mówi, o którym terenie jest reszta.
+    wezly.push({
+      n,
+      tekst: l,
+      nad: [...stos],
+      zostaje: n === 0 || !wezly.length || (wezly.length < 4 && /symbol/i.test(l)),
+    });
     stos.push(wezly.length - 1);
   }
   const wazny = (t: string) =>
-    LIMIT.test(cyframi(t)) || WAZNE.test(t) || /zakaz\p{L}* (zabudow|lokalizacj\p{L}* budyn)/iu.test(t);
+    LIMIT.test(cyframi(t)) ||
+    WAZNE.test(t) ||
+    /zakaz\p{L}*:? (?:się )?(?:\p{L}+ ){0,2}(?:zabudow|budyn|obiekt)/iu.test(t);
   for (const w of wezly) {
     const rodzic = wezly[w.nad.at(-1) ?? -1];
     if (!wazny(w.tekst) && !(rodzic && /:\s*$/.test(rodzic.tekst) && wazny(rodzic.tekst) && /\d/.test(w.tekst)))
@@ -474,13 +644,15 @@ function bezPobocznych(p: string): string {
  */
 function skrocParagraf(caly: string, limit: number): string {
   if (caly.length <= limit) return caly;
+  const osobno = /^(§ ?\d+[a-z]?\.?)\n([\s\S]+)$/.exec(caly);
+  if (osobno) return `${osobno[1]}\n${skrocParagraf(osobno[2] as string, limit - 8)}`;
   const p = bezPobocznych(caly);
   if (p.length <= limit) return p;
-  const ustepy = p.split(/\n(?=\s*\d+[a-z]?\.\s)/);
+  const czesci = ustepy(p);
   const waga = (u: string, i: number) => (LIMIT.test(cyframi(u)) ? 0 : i === 0 ? 1 : WAZNE.test(u) ? 2 : 3);
   const wybrane = new Map<number, string>();
   let n = 0;
-  for (const [i, u] of [...ustepy.entries()].sort((x, y) => waga(x[1], x[0]) - waga(y[1], y[0]) || x[0] - y[0])) {
+  for (const [i, u] of [...czesci.entries()].sort((x, y) => waga(x[1], x[0]) - waga(y[1], y[0]) || x[0] - y[0])) {
     if (waga(u, i) === 3) break;
     const wolne = (waga(u, i) === 1 ? Math.min(500, limit) : limit) - (waga(u, i) === 1 ? 0 : n);
     const s = u.length > wolne ? u.slice(0, Math.max(0, wolne)).replace(/\n[^\n]*$/, '') : u;

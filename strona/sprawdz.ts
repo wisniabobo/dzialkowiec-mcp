@@ -483,7 +483,9 @@ const saWazne = () => WAZNE.some((k) => b.wartosci[k]);
  * Gdy działkę obejmuje plan, a limitów nie znamy, duża liczba metrów byłaby zgadywaniem: plan może tu dopuszczać
  * dwa piętra albo sam trawnik. Budynek pojawia się dopiero z limitami albo na wyraźne życzenie.
  */
-const gotowe = () => saWazne() || b.plan?.jest === false || !!b.mimoTo;
+const gotowe = () => !!b.mimoTo || (!zakaz() && (saWazne() || b.plan?.jest === false));
+/** Zdanie uchwały, które zakazuje tu budynków. Bywa schowane na końcu, za intensywnością i wysokością. */
+const zakaz = () => (b.limity?.stan === 'jest' ? b.limity.odczyty[b.zabudowa]?.zakaz : undefined);
 
 /** Formularz limitów i ramka z modelem. Ramka powstaje raz, żeby zmiana limitu nie zrywała widoku. */
 function budynek() {
@@ -629,21 +631,35 @@ function bramka() {
   const stara = document.getElementById('bramka');
   if (ok) return stara?.remove();
   const trwa = kroki.limity === 'trwa';
+  const zakazane = zakaz();
   const nowa = el(
     'div',
     { id: 'bramka' },
-    el('h3', {}, trwa ? 'Czekam na limity z uchwały' : 'Najpierw limity z planu'),
-    trwa
-      ? el('p', {}, 'Budynek pojawi się sam, gdy je odczytam.')
-      : el(
+    el(
+      'h3',
+      {},
+      zakazane ? 'Uchwała zakazuje tu budynków' : trwa ? 'Czekam na limity z uchwały' : 'Najpierw limity z planu',
+    ),
+    zakazane
+      ? el(
           'p',
           {},
-          b.plan?.jest
-            ? 'Działkę obejmuje plan miejscowy, ale nie znam jego limitów. '
-            : 'Nie wiadomo, czy działkę obejmuje plan miejscowy. ',
-          'Bez nich każda liczba metrów byłaby zgadywaniem: plan może tu dopuszczać dwa piętra albo sam trawnik.',
-        ),
-    !trwa && el('p', {}, 'Podaj symbol terenu w arkuszu wyżej albo wpisz obok choć jeden limit z uchwały.'),
+          el('q', {}, zakazane),
+          ' Przeczytaj cały zapis w arkuszu wyżej i sprawdź, czy dotyczy całej działki.',
+        )
+      : trwa
+        ? el('p', {}, 'Budynek pojawi się sam, gdy je odczytam.')
+        : el(
+            'p',
+            {},
+            b.plan?.jest
+              ? 'Działkę obejmuje plan miejscowy, ale nie znam jego limitów. '
+              : 'Nie wiadomo, czy działkę obejmuje plan miejscowy. ',
+            'Bez nich każda liczba metrów byłaby zgadywaniem: plan może tu dopuszczać dwa piętra albo sam trawnik.',
+          ),
+    !trwa &&
+      !zakazane &&
+      el('p', {}, 'Podaj symbol terenu w arkuszu wyżej albo wpisz obok choć jeden limit z uchwały.'),
     el(
       'button',
       {
@@ -656,7 +672,7 @@ function bramka() {
           licz();
         },
       },
-      'Pokaż mimo to, bez limitów z planu',
+      zakazane ? 'Pokaż mimo zakazu' : 'Pokaż mimo to, bez limitów z planu',
     ),
   );
   if (stara) stara.replaceWith(nowa);
@@ -693,7 +709,10 @@ function podstawa() {
   p.textContent = opis;
   p.hidden = !opis;
   const o = document.getElementById('zly-teren');
-  const tekst = b.limity?.ostrzezenie ?? b.plan?.ostrzezenie;
+  const zakazane = zakaz();
+  const tekst = zakazane
+    ? `Uchwała zakazuje tu budynków: „${zakazane}”`
+    : (b.limity?.ostrzezenie ?? b.plan?.ostrzezenie);
   if (o) {
     o.textContent = tekst ?? '';
     o.hidden = !tekst;

@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <title>Działkowiec: co da się zbudować na tej działce</title>
-<meta name="description" content="Darmowe narzędzie dla Claude, ChatGPT i Gemini. Sprawdza plan i zagrożenia polskiej działki, układa budynek zgodny z przepisami, liczy PUM i pokazuje go w 3D.">
+<meta name="description" content="Wpisz numer działki i zobacz plan miejscowy, zagrożenia oraz budynek, który się zmieści, z PUM i modelem 3D. Za darmo, bez konta.">
 <link rel="canonical" href="{{ADRES}}">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Co da się zbudować na tej działce?">
-<meta property="og:description" content="Plan, zagrożenia, PUM i model 3D w rozmowie z asystentem. Za darmo, z otwartym kodem. Sprawdzone na {{DZIALEK}} prawdziwych blokach.">
+<meta property="og:description" content="Plan, zagrożenia, PUM i model 3D po wpisaniu numeru. Za darmo, z otwartym kodem. Sprawdzone na {{DZIALEK}} prawdziwych blokach.">
 <meta property="og:image" content="{{ADRES}}obrazy/karta.png">
 <meta property="og:locale" content="pl_PL">
 <meta name="twitter:card" content="summary_large_image">
@@ -82,9 +82,11 @@
 </section>
 
 <section class="arkusz" id="instalacja" aria-labelledby="t-instalacja">
-  <h2 id="t-instalacja">Instalacja</h2>
+  <h2 id="t-instalacja">Podłącz do czatu</h2>
+  <p>Asystent poprowadzi całą rozmowę: porówna warianty, wytłumaczy przepisy i sprawdzi projekt architekta.</p>
   <div class="zakladki" role="tablist" aria-label="Program">
     <button role="tab" aria-selected="true" aria-controls="i-claude">Claude na komputerze</button>
+    <button role="tab" aria-selected="false" aria-controls="i-web">Claude w przeglądarce</button>
     <button role="tab" aria-selected="false" aria-controls="i-code">Claude Code</button>
     <button role="tab" aria-selected="false" aria-controls="i-gemini">Gemini CLI</button>
     <button role="tab" aria-selected="false" aria-controls="i-chatgpt">ChatGPT</button>
@@ -98,10 +100,11 @@
     </ol>
     <p>Niczego więcej nie trzeba, także Node.js.</p>
   </div>
+  <div role="tabpanel" id="i-web" hidden><p>Działa też na telefonie. Wejdź w <b>Customize → Connectors → + Add → Add custom connector</b> i wklej adres:</p><pre><code>https://dzialkowiec.wisnia.dev/mcp</code></pre><p>Bez logowania. To wspólny, darmowy serwer z limitem zapytań.</p></div>
   <div role="tabpanel" id="i-code" hidden><pre><code>claude mcp add --transport stdio --scope user dzialkowiec -- npx -y https://github.com/wisniabobo/dzialkowiec-mcp/releases/latest/download/dzialkowiec-mcp.tgz</code></pre><p>Potrzebny jest Node.js 20 albo nowszy.</p></div>
   <div role="tabpanel" id="i-gemini" hidden><pre><code>gemini mcp add -s user dzialkowiec npx -y https://github.com/wisniabobo/dzialkowiec-mcp/releases/latest/download/dzialkowiec-mcp.tgz</code></pre><p>Potrzebny jest Node.js 20 albo nowszy. Na kontach bezpłatnych miejsce Gemini CLI zajął Antigravity CLI: tam zacznij od <code>agy mcp add dzialkowiec -- npx -y</code> i tego samego adresu.</p></div>
-  <div role="tabpanel" id="i-chatgpt" hidden><p>Własne serwery MCP działają w ChatGPT na stronie, w planach Business, Enterprise i Edu. Serwer z Twojego komputera łączy się przez tunel OpenAI, bez wystawiania go do internetu. <a href="https://github.com/wisniabobo/dzialkowiec-mcp/blob/main/docs/POLACZENIE.md#chatgpt">Instrukcja krok po kroku</a>.</p></div>
-  <div role="tabpanel" id="i-inne" hidden><p>VS Code, Cursor i inne programy czytają plik JSON z listą serwerów. Claude w przeglądarce i na telefonie łączy się z własnym serwerem. <a href="https://github.com/wisniabobo/dzialkowiec-mcp/blob/main/docs/POLACZENIE.md">Wszystkie sposoby</a>.</p></div>
+  <div role="tabpanel" id="i-chatgpt" hidden><p>Własne serwery MCP działają w ChatGPT na stronie, w planach Business, Enterprise i Edu. Wejdź w <b>Plugins → + → Add custom MCP server</b>, wybierz „No authentication” i wklej adres:</p><pre><code>https://dzialkowiec.wisnia.dev/mcp</code></pre></div>
+  <div role="tabpanel" id="i-inne" hidden><p>VS Code, Cursor i inne programy czytają plik JSON z listą serwerów. Firma może postawić własny serwer. <a href="https://github.com/wisniabobo/dzialkowiec-mcp/blob/main/docs/POLACZENIE.md">Wszystkie sposoby</a>.</p></div>
 </section>
 
 <section class="arkusz" aria-labelledby="t-koszt">
@@ -129,6 +132,7 @@
   <ul>
     <li>Nie zajrzy do księgi wieczystej. Własność, hipotekę i służebności sprawdź sam.</li>
     <li>Nie zbada gruntu i nie wie, czy gestor sieci ma wolną moc.</li>
+    <li>Nie przeczyta każdej uchwały. Przy skanie albo tabeli limity trzeba wpisać ręcznie, a przy każdym odczytanym zostaje cytat do sprawdzenia.</li>
     <li>Nie zobaczy linii zabudowy, jeśli jest tylko na rysunku planu. Trzeba ją podać.</li>
     <li>Nie zastąpi architekta. To wstępna koncepcja: mówi, czy warto iść dalej i o co pytać.</li>
   </ul>
