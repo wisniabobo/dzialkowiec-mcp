@@ -1,0 +1,189 @@
+import type { Dzialka } from '../geo/dzialka.js';
+import type { Obszar, Pierscien, Punkt } from '../geo/geometria.js';
+
+export type Zabudowa = 'wielorodzinna' | 'szeregowa' | 'blizniacza' | 'jednorodzinna';
+export type Parkowanie = 'naziemne' | 'podziemne';
+
+/** Ustalenia planu miejscowego albo decyzji WZ. Brak wartości = narzędzie przyjmie przepis lub założenie. */
+export interface Ustalenia {
+  /** Maksymalna nadziemna intensywność zabudowy. */
+  intensywnosc?: number;
+  /** Maksymalny udział powierzchni zabudowy, 0–1. */
+  zabudowa?: number;
+  /** Minimalny udział powierzchni biologicznie czynnej, 0–1. */
+  zielen?: number;
+  /** Maksymalna wysokość zabudowy [m]. */
+  wysokosc?: number;
+  /** Maksymalna liczba kondygnacji nadziemnych. */
+  kondygnacje?: number;
+  miejscNaMieszkanie?: number;
+  /** Miejsca na każde 100 m² PUM (niektóre plany liczą od powierzchni). */
+  miejscNa100m2?: number;
+  /** Miejsca na każde 100 m² usług. */
+  miejscNa100m2Uslug?: number;
+  /** Nieprzekraczalna linia zabudowy od granicy z drogą [m]. */
+  liniaZabudowy?: number;
+  /** Czy plan lub WZ wskazuje zabudowę śródmiejską. */
+  srodmiejska?: boolean;
+  /** Minimalna działka na jeden dom [m²]. */
+  minDzialka?: number;
+}
+
+export interface Zalozenia {
+  zabudowa: Zabudowa;
+  parkowanie: Parkowanie | 'auto';
+  /** Średnia powierzchnia mieszkania [m²]. */
+  srednieMieszkanie: number;
+  /** Wysokość kondygnacji brutto [m]. */
+  wysokoscKondygnacji: number;
+  parterUslugowy: boolean;
+}
+
+export type Pochodzenie = 'plan' | 'przepis' | 'założenie';
+export interface Parametr {
+  nazwa: string;
+  wartosc: number;
+  tekst: string;
+  pochodzenie: Pochodzenie;
+}
+
+export interface BudynekSasiada {
+  rzut: Obszar;
+  wysokosc: number;
+  /** Czy są w nim okna, którym nowy budynek może zabrać światło. */
+  mieszkalny: boolean;
+  /** Skąd wiadomo, jak wysoki jest budynek. */
+  wysokoscZ: 'dane' | 'szacunek';
+}
+
+export interface OsDrogi {
+  linia: Punkt[];
+  nazwa: string;
+  /** Odległość od osi, w której nie może stać budynek [m]. */
+  bufor: number;
+  opis: string;
+}
+
+export interface Otoczenie {
+  budynki: BudynekSasiada[];
+  drogi: OsDrogi[];
+}
+
+export interface Bryla {
+  rzut: Pierscien;
+  kondygnacje: number;
+  wysokosc: number;
+  /** Głębokość traktu [m]; z niej wynika liczba klatek. */
+  glebokosc: number;
+  /** Liczba segmentów lub domów (poza zabudową wielorodzinną). */
+  lokale?: number;
+}
+
+export interface Powierzchnie {
+  /** Powierzchnia zabudowy [m²]. */
+  zabudowy: number;
+  /** Powierzchnia całkowita nadziemna po obrysie zewnętrznym [m²]. */
+  calkowita: number;
+  /** Z czego składa się różnica między powierzchnią całkowitą a PUM. */
+  scianyZewnetrzne: number;
+  komunikacja: number;
+  pomocnicze: number;
+  przegrody: number;
+  uslugi: number;
+  pum: number;
+}
+
+export interface BilansTerenu {
+  zielenGrunt: number;
+  /** Zieleń na stropie garażu, już przemnożona przez 0,5. */
+  zielenStrop: number;
+  utwardzone: number;
+  zabudowa: number;
+}
+
+export type Ograniczenie =
+  | 'intensywność zabudowy'
+  | 'powierzchnia zabudowy'
+  | 'zieleń i parking'
+  | 'wysokość'
+  | 'odległości od granic i sąsiadów'
+  | 'minimalna działka na dom'
+  | 'miejsca postojowe na terenie';
+
+export interface Stanowiska {
+  wymagane: number;
+  naziemne: number;
+  podziemne: number;
+  dostepne: number;
+}
+
+export type StatusKontroli = 'spełnione' | 'uwaga' | 'niespełnione';
+export interface Kontrola {
+  nazwa: string;
+  status: StatusKontroli;
+  opis: string;
+  podstawa: string;
+}
+
+export interface GrupaMiejsc {
+  stanowiska: Pierscien[];
+  manewrowa: Pierscien;
+}
+
+export interface Zagospodarowanie {
+  parkingi: GrupaMiejsc[];
+  dojazdy: Obszar;
+  dojscia: Obszar;
+  placZabaw?: Pierscien;
+  rekreacja?: Pierscien;
+  odpady?: Pierscien;
+  garaz?: { obrys: Obszar; poziomy: number; wjazd?: Pierscien };
+  drzewa: Punkt[];
+}
+
+export interface Naslonecznienie {
+  /** Udział długości elewacji parteru z wymaganym czasem słońca, 0–1. */
+  udzial: number;
+  wymaganeGodziny: number;
+  /** Elewacje poniżej wymagania, opisane stroną świata. */
+  slabeStrony: string[];
+  /** Punkty elewacji sąsiadów, które przez nowy budynek spadają poniżej wymagania. */
+  sasiedziPogorszeni: number;
+  sasiedziZbadani: number;
+  punkty: { x: number; y: number; godziny: number }[];
+}
+
+export interface Wariant {
+  id: string;
+  nazwa: string;
+  bryly: Bryla[];
+  powierzchnie: Powierzchnie;
+  mieszkania: number;
+  stanowiska: Stanowiska;
+  bilans: BilansTerenu;
+  /** Udział powierzchni biologicznie czynnej, 0–1. */
+  zielen: number;
+  intensywnosc: number;
+  udzialZabudowy: number;
+  ogranicza: Ograniczenie;
+  teren: Zagospodarowanie;
+  slonce?: Naslonecznienie;
+  kontrole: Kontrola[];
+}
+
+export interface Dzwignia {
+  zmiana: string;
+  /** O ile m² rośnie PUM, gdy tylko ten jeden parametr się zmieni. */
+  pum: number;
+}
+
+export interface Chlonnosc {
+  dzialka: Dzialka;
+  zabudowa: Zabudowa;
+  parametry: Parametr[];
+  obszarZabudowy: Obszar;
+  odsuniecia: { bok: string; metry: number; powod: string }[];
+  warianty: Wariant[];
+  dzwignie: Dzwignia[];
+  uwagi: string[];
+}
