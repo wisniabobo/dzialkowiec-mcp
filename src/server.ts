@@ -5,7 +5,7 @@ import * as A from './analiza.js';
 import { dxfKoncepcji } from './cad/geodezja.js';
 import { BladZrodla, sprobuj } from './data/http.js';
 import { limityZTekstu } from './data/limity.js';
-import { zaCzas } from './data/pamiec.js';
+import { doPamieci, zaCzas, zPamieci } from './data/pamiec.js';
 import { rysunekPlanu, type StanPlanistyczny } from './data/plany.js';
 import { pobierzPubliczny } from './data/publiczny.js';
 import { numeryStron, STRON_NARAZ, stronySkanu } from './data/skan.js';
@@ -19,10 +19,11 @@ import { ifc } from './export/ifc.js';
 import { csv, geojson } from './export/plaskie.js';
 import { doPuwg } from './geo/dzialka.js';
 import { instrukcje } from './instrukcje.js';
+import { naChlonnosc, type Parametry, saLimity, ustalenia } from './parametry.js';
 import { raportPdf } from './render/pdf.js';
 import { svgNaPng } from './render/png.js';
 import { rysujRzut } from './render/rzut.js';
-import { zbudujScene } from './render/scena.js';
+import { type Scena, zbudujScene } from './render/scena.js';
 import * as T from './tools/tekst.js';
 import { WERSJA, zasob } from './zasoby.js';
 
@@ -120,30 +121,8 @@ const parametry = {
   droga_od_boku: z.string().max(20).optional().describe('litery boków, np. „A,C”'),
   w_granicy: z.string().max(20).optional().describe('litery boków, przy których plan pozwala budować w granicy'),
 };
-const schematParametrow = z.object(parametry);
-type Parametry = z.infer<typeof schematParametrow>;
-
-/** „A, c” → ['A', 'C']. */
-const litery = (s?: string): string[] | undefined => s?.toUpperCase().match(/[A-Z]{1,2}/g) ?? undefined;
-
-function ustalenia(p: Partial<Parametry>): Ustalenia {
-  const u: Ustalenia = {
-    intensywnosc: p.intensywnosc,
-    zabudowa: p.zabudowa_proc === undefined ? undefined : p.zabudowa_proc / 100,
-    zielen: p.zielen_proc === undefined ? undefined : p.zielen_proc / 100,
-    wysokosc: p.wysokosc,
-    kondygnacje: p.kondygnacje,
-    miejscNaMieszkanie: p.parking,
-    miejscNa100m2: p.parking_100m2,
-    liniaZabudowy: p.linia_zabudowy,
-    srodmiejska: p.srodmiejska,
-    minDzialka: p.min_dzialka,
-    wGranicy: litery(p.w_granicy),
-  };
-  return Object.fromEntries(Object.entries(u).filter(([, v]) => v !== undefined));
-}
-
-async function znajdz(q: string): Promise<A.Teren> {
+export const schematParametrow = z.object(parametry);
+export async function znajdz(q: string): Promise<A.Teren> {
   const t = await A.odszukaj(q);
   if ('kandydaci' in t)
     throw new BladZrodla(
@@ -172,11 +151,13 @@ async function limityBezPodania(
         opis: `uchwała dla terenu ${z.symbol}, odczyt automatyczny; sprawdź go przez czytaj_uchwale: ${z.url}`,
       };
   }
+  // Wynik bez limitów wyglądałby jak odpowiedź, a byłby zgadywaniem: plan może tu dopuszczać dwa piętra albo sam trawnik.
   if (s.mpzp.jest || s.mpzp.rysunek)
-    return {
-      ustalenia: {},
-      opis: 'BRAK LIMITÓW Z PLANU: to tylko założenia programu. Działka jest na rysunku planu miejscowego, więc odczytaj limity z uchwały i policz jeszcze raz',
-    };
+    throw new BladZrodla(
+      'Chłonność',
+      `nie liczę na ślepo, bo działka jest na rysunku planu miejscowego, a jego limitów nie znam. ${T.ostrzezenieTerenu(s.mpzp.symbol) || 'Odczytaj symbol terenu z rysunku (sprawdz_plan) i limity z uchwały (czytaj_uchwale), a potem podaj choć jeden: intensywność, powierzchnię zabudowy, wysokość albo liczbę kondygnacji.'} Gdy użytkownik chce szacunku bez planu, podaj liczbę kondygnacji jako założenie i nazwij ją założeniem`,
+      409,
+    );
   const z0 = A.limityZPlanuOgolnego(s);
   if (!z0) return { ustalenia: {} };
   return {
@@ -185,15 +166,10 @@ async function limityBezPodania(
   };
 }
 
-async function policzDla(t: A.Teren, p: Parametry): Promise<A.Analiza> {
+export async function policzDla(t: A.Teren, p: Parametry): Promise<A.Analiza> {
   let u = ustalenia(p);
   let zrodlo: string | undefined;
-  if (
-    u.intensywnosc === undefined &&
-    u.zabudowa === undefined &&
-    u.wysokosc === undefined &&
-    u.kondygnacje === undefined
-  ) {
+  if (!saLimity(u)) {
     const s = await sprobuj(A.plan(t));
     if (s.ok) {
       const z = await limityBezPodania(t, s.dane, p.zabudowa as Zabudowa);
@@ -201,21 +177,19 @@ async function policzDla(t: A.Teren, p: Parametry): Promise<A.Analiza> {
       zrodlo = z.opis;
     }
   }
-  return A.policz(
-    t,
-    {
-      zabudowa: p.zabudowa as Zabudowa,
-      ustalenia: u,
-      zalozenia: {
-        parkowanie: p.parkowanie,
-        parterUslugowy: p.parter_uslugowy,
-        ...(p.srednie_mieszkanie ? { srednieMieszkanie: p.srednie_mieszkanie } : {}),
-        ...(p.ile_domow ? { ileDomow: p.ile_domow } : {}),
-      },
-      drogaOdBoku: litery(p.droga_od_boku),
-    },
-    zrodlo,
-  );
+  const a = A.policz(t, naChlonnosc(p, u), zrodlo);
+  // Przez HTTP kolejne pytanie o tę samą analizę może trafić do innego procesu, więc przepis na nią zostaje na dysku.
+  for (const x of [a, ...a.pozostale])
+    void doPamieci(`analiza:${x.id}`, { dzialka: x.teren.nazwa, parametry: p, ustalenia: u, zrodlo } satisfies Przepis);
+  return a;
+}
+
+/** Wszystko, czego trzeba, żeby policzyć tę samą analizę jeszcze raz. */
+interface Przepis {
+  dzialka: string;
+  parametry: Parametry;
+  ustalenia: Ustalenia;
+  zrodlo?: string;
 }
 
 export async function rzutPng(a: A.Analiza, wariant = 0, szerokosc = 760): Promise<Buffer> {
@@ -236,10 +210,14 @@ const dataMiesiecyTemu = (n: number): string => {
   return d.toISOString().slice(0, 10);
 };
 
-function znanaAnaliza(id: string): A.Analiza {
+const TYDZIEN = 7 * 24 * 3_600_000;
+
+async function znanaAnaliza(id: string): Promise<A.Analiza> {
   const a = A.analiza(id);
-  if (!a) throw new BladZrodla('Analiza', `nie ma ${id} w pamięci. Policz ją ponownie przez policz_chlonnosc`, 404);
-  return a;
+  if (a) return a;
+  const z = await zPamieci<Przepis>(`analiza:${id.toLowerCase()}`, TYDZIEN);
+  if (!z) throw new BladZrodla('Analiza', `nie ma ${id} w pamięci. Policz ją ponownie przez policz_chlonnosc`, 404);
+  return A.policz(await znajdz(z.dzialka), naChlonnosc(z.parametry, z.ustalenia), z.zrodlo);
 }
 
 const MAKS_DXF = 40 * 1024 * 1024;
@@ -262,6 +240,8 @@ export interface OpcjePlikow {
   stopkaAi?: boolean;
   /** Osobny arkusz z orientacyjnym przedziałem ceny. */
   szacunekCeny?: boolean;
+  /** Tylko wybrane pliki. Bez raportu PDF nie trzeba pytać rejestrów. */
+  tylko?: string[];
 }
 
 /** Kolejne promienie szukania podobnych transakcji [m]: im dalej, tym gorsze porównanie, więc od najbliższych. */
@@ -283,20 +263,46 @@ export async function plikiRaportu(
   a: A.Analiza,
   o: OpcjePlikow = {},
 ): Promise<{ nazwa: string; dane: Buffer; mime: string }[]> {
-  const t = a.teren;
   const podpis = T.zastrzezenie(o.stopkaAi);
+  const chce = (n: string) => !o.tylko || o.tylko.includes(n);
+  const w = a.wynik.warianty[0];
+  const scena = zbudujScene(a, podpis);
+  const model3d = async () =>
+    (await zasob('widok.html'))
+      .toString('utf8')
+      .replace('/*SCENA*/', () => `window.__SCENA__=${JSON.stringify(scena).replaceAll('<', '\\u003c')}`);
+  const plik = (nazwa: string, dane: string | Buffer, mime: string) => ({
+    nazwa,
+    dane: Buffer.isBuffer(dane) ? dane : Buffer.from(dane),
+    mime,
+  });
+  const pliki: [string, string, () => string | Buffer | Promise<string | Buffer>][] = [
+    ['raport.pdf', 'application/pdf', () => pdfRaportu(a, scena, podpis, o)],
+    ...((w
+      ? [
+          ['model-3d.html', 'text/html; charset=utf-8', model3d],
+          ['koncepcja.dxf', 'image/vnd.dxf', () => Buffer.from(dxfKoncepcji(scena))],
+          ['koncepcja.ifc', 'application/x-step', () => ifc(a, w, podpis)],
+          ['koncepcja.glb', 'model/gltf-binary', () => glb(a, w, podpis)],
+          ['koncepcja.geojson', 'application/geo+json', () => geojson(a, w, podpis)],
+          ['zestawienie.csv', 'text/csv; charset=utf-8', () => csv(a, podpis)],
+        ]
+      : []) as [string, string, () => string | Buffer | Promise<string | Buffer>][]),
+  ];
+  return Promise.all(pliki.filter(([n]) => chce(n)).map(async ([n, mime, f]) => plik(n, await f(), mime)));
+}
+
+async function pdfRaportu(a: A.Analiza, scena: Scena, podpis: string, o: OpcjePlikow): Promise<Buffer> {
+  const t = a.teren;
   const odDaty = dataMiesiecyTemu(24);
   const czytaj = A.plan(t);
-  const [plan, zagrozenia, transakcje, rysunek, widok] = await Promise.all([
+  const [plan, zagrozenia, transakcje, rysunek] = await Promise.all([
     czytaj,
     A.zagrozenia(t, czytaj),
     o.szacunekCeny ? sprobuj(transakcjeDoCeny(t, odDaty)) : null,
-    czytaj.then((p) => (p.mpzp.jest ? sprobuj(rysunekPlanu(t.dzialka, 1400)) : null)),
-    zasob('widok.html'),
+    czytaj.then((p) => (p.mpzp.rysunek ? sprobuj(rysunekPlanu(t.dzialka, 1400)) : null)),
   ]);
-  const w = a.wynik.warianty[0];
-  const scena = zbudujScene(a, podpis);
-  const pdf = await raportPdf({
+  return raportPdf({
     a,
     scena,
     plan,
@@ -309,27 +315,6 @@ export async function plikiRaportu(
     zastrzezenie: podpis,
     data: new Date(),
   });
-  const model3d = widok
-    .toString('utf8')
-    .replace('/*SCENA*/', () => `window.__SCENA__=${JSON.stringify(scena).replaceAll('<', '\\u003c')}`);
-  const plik = (nazwa: string, dane: string | Buffer, mime: string) => ({
-    nazwa,
-    dane: Buffer.isBuffer(dane) ? dane : Buffer.from(dane),
-    mime,
-  });
-  return [
-    plik('raport.pdf', pdf, 'application/pdf'),
-    ...(w
-      ? [
-          plik('model-3d.html', model3d, 'text/html; charset=utf-8'),
-          plik('koncepcja.dxf', Buffer.from(dxfKoncepcji(scena)), 'image/vnd.dxf'),
-          plik('koncepcja.ifc', ifc(a, w, podpis), 'application/x-step'),
-          plik('koncepcja.glb', glb(a, w, podpis), 'model/gltf-binary'),
-          plik('koncepcja.geojson', geojson(a, w, podpis), 'application/geo+json'),
-          plik('zestawienie.csv', csv(a, podpis), 'text/csv; charset=utf-8'),
-        ]
-      : []),
-  ];
 }
 
 /** Tyle czekamy na duży plik, zanim poprosimy o ponowienie; część programów zrywa wywołanie po minucie. */
@@ -338,8 +323,14 @@ const CZEKANIE = 45_000;
 const INACZEJ =
   'Otwórz ten adres w przeglądarce i wgraj plik do rozmowy albo wklej paragraf o terenie, a czat odczyta limity z niego.';
 
-const opisUchwal = (u: A.ZrodloUchwaly[]): string | false =>
-  u.length > 0 && `Uchwały:\n${u.map((x) => `- ${x.tytul}: ${x.url}`).join('\n')}`;
+const opisUchwal = (u: A.ZrodloUchwaly[]): string | false => {
+  if (!u.length) return false;
+  const datowane = u.filter((x) => x.od).length;
+  return [
+    `Uchwały${datowane > 1 ? ' (plan był zmieniany; nowsza ma pierwszeństwo w tym, co zmienia)' : ''}:`,
+    ...u.slice(0, 5).map((x) => `- ${x.tytul.slice(0, 150)}${x.od ? ` (od ${x.od})` : ''}: ${x.url}`),
+  ].join('\n');
+};
 
 /** Skan uchwały: czat czyta strony wzrokiem i sam szuka właściwego paragrafu. */
 async function pokazSkan(url: string, symbol: string | undefined, strony?: string): Promise<Wynik> {
@@ -542,7 +533,7 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
       _meta: { ui: { resourceUri: WIDOK }, 'ui/resourceUri': WIDOK },
     },
     bezpiecznie(async (p: { analiza: string; plik: string; warstwa?: string; kondygnacje?: number }) => {
-      const a = znanaAnaliza(p.analiza);
+      const a = await znanaAnaliza(p.analiza);
       const dane = await wczytajRysunek(p.plik, o.wczytajPlik);
       const { ocena, projekt } = A.ocenRysunek(a, dane, { warstwa: p.warstwa, kondygnacje: p.kondygnacje });
       const w = tekst(T.opisProjektu(ocena, projekt, a));
@@ -653,7 +644,7 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     bezpiecznie(async (p: { analiza: string; wniosek?: string; szacunek_ceny?: boolean; stopka_ai?: boolean }) => {
-      const a = znanaAnaliza(p.analiza);
+      const a = await znanaAnaliza(p.analiza);
       const pliki = await plikiRaportu(a, {
         wniosek: p.wniosek,
         szacunekCeny: p.szacunek_ceny,

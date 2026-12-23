@@ -3,7 +3,7 @@ import type { Wariant } from '../engine/typy.js';
 import { doPuwg } from '../geo/dzialka.js';
 import type { Obszar, Pierscien } from '../geo/geometria.js';
 import { zPuwg92 } from '../geo/puwg.js';
-import { zastrzezenie } from '../tools/tekst.js';
+import { zastrzezenie } from '../tools/podpis.js';
 
 /** GeoJSON w WGS 84 (zgodnie z RFC 7946), do QGIS i map internetowych. */
 export function geojson(a: Analiza, w: Wariant | undefined, podpis = zastrzezenie()): string {

@@ -6,11 +6,11 @@
 <meta name="color-scheme" content="light dark">
 <title>Działkowiec: co da się zbudować na tej działce</title>
 <meta name="description" content="Darmowe narzędzie dla Claude, ChatGPT i Gemini. Sprawdza plan i zagrożenia polskiej działki, układa budynek zgodny z przepisami, liczy PUM i pokazuje go w 3D.">
-<link rel="canonical" href="https://wisniabobo.github.io/dzialkowiec-mcp/">
+<link rel="canonical" href="{{ADRES}}">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Co da się zbudować na tej działce?">
 <meta property="og:description" content="Plan, zagrożenia, PUM i model 3D w rozmowie z asystentem. Za darmo, z otwartym kodem. Sprawdzone na {{DZIALEK}} prawdziwych blokach.">
-<meta property="og:image" content="https://wisniabobo.github.io/dzialkowiec-mcp/obrazy/karta.png">
+<meta property="og:image" content="{{ADRES}}obrazy/karta.png">
 <meta property="og:locale" content="pl_PL">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="ikona.svg" type="image/svg+xml">
@@ -22,6 +22,7 @@
 <header class="gora">
   <a class="znak" href="./"><img src="ikona.svg" alt="" width="30" height="30">Działkowiec</a>
   <nav aria-label="Na tej stronie">
+    <a href="sprawdz.html">Sprawdź działkę</a>
     <a href="#przyklady">Przykłady</a>
     <a href="#dokladnosc">Dokładność</a>
     <a href="#kroki">Jak liczy</a>
@@ -34,8 +35,9 @@
 <main id="tresc">
 <section class="wstep">
   <h1>Co da się zbudować na tej działce?</h1>
-  <p class="lid">Podajesz numer działki w rozmowie z Claude, ChatGPT albo Gemini. Działkowiec sprawdza plan, zagrożenia i przepisy, sam układa budynek, liczy PUM i pokazuje go w 3D. Jest darmowy i ma otwarty kod.</p>
-  <p class="guziki"><a class="guzik glowny" href="#instalacja">Zainstaluj</a><a class="guzik" href="przyklad.pdf">Zobacz przykład w PDF</a></p>
+  <p class="lid">Wpisz numer działki. Zobaczysz plan miejscowy, zagrożenia i budynek, który naprawdę się zmieści, z PUM i modelem 3D. Za darmo, bez konta, z otwartym kodem.</p>
+  <form class="szukaj" id="start" action="sprawdz.html"><label for="q">Numer działki, adres albo współrzędne</label><div class="wiersz"><input id="q" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required minlength="3" maxlength="4000" placeholder="126102_9.0042.796"><button class="guzik glowny" type="submit">Sprawdź</button></div></form>
+  <p class="guziki"><a class="guzik" href="#instalacja">Podłącz do Claude, ChatGPT albo Gemini</a><a class="guzik" href="przyklad.pdf">Przykład w PDF</a></p>
 </section>
 
 <section class="arkusz" id="przyklady" aria-labelledby="t-przyklady">
@@ -58,7 +60,7 @@
     <figcaption>Liczba działek w każdym przedziale różnicy między PUM policzonym a prawdziwym.</figcaption>
   </figure>
   <details><summary>Pokaż wszystkie wyniki w tabeli</summary><div class="przewijana">{{TABELA}}</div></details>
-  <p>Osobna próba, <a href="przyklad.pdf">od uchwały do PUM</a>, jest w pliku PDF: 21 bloków policzonych z zapisów planu, który obowiązywał przed budową. Pokazujemy też wyniki chybione i powód.</p>
+  <p>Osobna próba, <a href="przyklad.pdf">od uchwały do PUM</a>, jest w pliku PDF: 21 bloków policzonych z zapisów planu, który obowiązywał, zanim sprzedano pierwsze mieszkanie. Pokazujemy też wyniki chybione i powód.</p>
 </section>
 
 <section class="arkusz" id="kroki" aria-labelledby="t-kroki">

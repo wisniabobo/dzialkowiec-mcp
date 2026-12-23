@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import cluster from 'node:cluster';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -23,11 +24,28 @@ Zmienne środowiskowe:
   DZIALKOWIEC_KATALOG           gdzie zapisywać raporty (domyślnie ~/Dzialkowiec)
   DZIALKOWIEC_STOPKA_AI=nie     bez wzmianki o AI w wynikach i plikach
   PORT, HOST, DZIALKOWIEC_TOKEN, DZIALKOWIEC_ADRES_PUBLICZNY   tylko tryb --http
+  DZIALKOWIEC_STRONA            katalog ze stroną do oddawania razem z serwerem (tylko --http)
+  DZIALKOWIEC_PROCESY           ile procesów ma obsługiwać zapytania (tylko --http)
 
 Opis: https://github.com/wisniabobo/dzialkowiec-mcp`);
 } else if (argumenty.includes('--http')) {
-  const { uruchomHttp } = await import('./http.js');
-  await uruchomHttp();
+  const procesy = Math.min(16, Math.max(1, Number(process.env.DZIALKOWIEC_PROCESY) || 1));
+  if (procesy > 1 && cluster.isPrimary) {
+    // Liczenie zajmuje cały wątek na kilka sekund; kilka procesów sprawia, że reszta zapytań nie czeka.
+    for (let i = 0; i < procesy; i++) cluster.fork();
+    let koniec = false;
+    cluster.on('exit', () => {
+      if (!koniec) setTimeout(() => cluster.fork(), 1000);
+    });
+    for (const s of ['SIGINT', 'SIGTERM'] as const)
+      process.once(s, () => {
+        koniec = true;
+        for (const w of Object.values(cluster.workers ?? {})) w?.process.kill(s);
+      });
+  } else {
+    const { uruchomHttp } = await import('./http.js');
+    await uruchomHttp();
+  }
 } else {
   // Raporty trafiają do katalogu użytkownika, a model dostaje tylko ścieżki.
   const katalog = KONFIG.katalog || join(homedir(), 'Dzialkowiec');

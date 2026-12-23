@@ -10,7 +10,8 @@ import {
   wewnatrz,
 } from '../geo/geometria.js';
 import { naBialym, narysujObrys } from '../render/nakladka.js';
-import { GODZINA, sprobuj } from './http.js';
+import { adresZRejestru } from './dzienniki.js';
+import { GODZINA, json, sprobuj } from './http.js';
 import { atrybutyGeoserver, lista, mapa, rysowany, tabelaHtml, wfs, type Xml, xml, zapytajPunkt } from './ogc.js';
 
 const REJESTR = 'https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe';
@@ -461,3 +462,53 @@ export async function uchwalyPlanu(
     }))
     .filter((x) => x.linki.length);
 }
+
+/** Uchwała, z której składa się plan: pierwotna albo zmieniająca. */
+export interface DokumentPlanu {
+  tytul: string;
+  /** Od kiedy obowiązuje (RRRR-MM-DD). */
+  od?: string;
+  /** Adresy treści, od najwygodniejszego: lekki plik z urzędu, potem dziennik urzędowy. */
+  linki: string[];
+}
+
+interface SzczegolyDokumentu {
+  title?: string;
+  effectiveDate?: string;
+  identificationNumber?: string;
+  officialJournalLabel?: string;
+  links?: string[];
+}
+
+const DETALE = 'https://rejestr-urbanistyczny.gov.pl/api/public/published-details';
+const MAKS_DOKUMENTOW = 7;
+
+/**
+ * Wszystkie uchwały składające się na plan, od najnowszej. Plan bywa zmieniany kilka razy, a nowsza uchwała ma
+ * pierwszeństwo, więc sama pierwotna to za mało. Numer aktu bierzemy z odnośnika, który podaje mapa rejestru.
+ */
+export async function dokumentyAktu(strona: string | undefined): Promise<DokumentPlanu[]> {
+  const nr = strona?.match(/\/details\/\w+\/(\d+)/)?.[1];
+  if (!nr) return [];
+  const o = { zrodlo: 'Rejestr Urbanistyczny', waznosc: DOBA, limitCzasu: 9000 };
+  const akt = await json<{ documentsSection?: { documentId: number; typeName?: string }[] }>(`${DETALE}/${nr}`, o);
+  const uchwaly = (akt.documentsSection ?? [])
+    .filter((d) => /^uchwał/i.test(d.typeName ?? '') && !/przystąpieni|rozpatrzeni|wezwani/i.test(d.typeName ?? ''))
+    .slice(0, MAKS_DOKUMENTOW);
+  const wynik = await Promise.all(
+    uchwaly.map(async (u): Promise<DokumentPlanu | null> => {
+      const s = await sprobuj(json<SzczegolyDokumentu>(`${DETALE}/${nr}/documents/${u.documentId}`, o));
+      if (!s.ok) return null;
+      const d = s.dane;
+      const zUrzedu = (d.links ?? []).filter((l) => /^https?:/.test(l) && !NIE_UCHWALA.test(l) && !NIE_TRESC.test(l));
+      const zDziennika = adresZRejestru(d.officialJournalLabel ?? '', d.identificationNumber ?? '');
+      const linki = [...zUrzedu.filter((l) => !/akt\.pdf$/i.test(l)), ...(zDziennika ? [zDziennika] : []), ...zUrzedu];
+      return { tytul: d.title ?? u.typeName ?? '', od: d.effectiveDate, linki: [...new Set(linki)] };
+    }),
+  );
+  return wynik
+    .filter((d): d is DokumentPlanu => !!d?.linki.length)
+    .sort((a, b) => (b.od ?? '').localeCompare(a.od ?? ''));
+}
+/** Odnośniki do rysunków, załączników i strony samego rejestru, który pokazuje plik dopiero w przeglądarce. */
+const NIE_TRESC = /\/repository\/|[_-]?zal[_-]?\d|zalacznik|rysunek|legenda|informacje-o-publikacji/i;

@@ -29,6 +29,9 @@ declare global {
   interface Window {
     /** Dane wpisane w plik na stałe (raport HTML, podgląd bez rozmowy). */
     __SCENA__?: Scena;
+    /** Strona „Sprawdź działkę” sama podaje kolejne sceny przez `pokazScene`. */
+    __OSADZONY__?: boolean;
+    pokazScene?: (d: Scena) => void;
   }
 }
 
@@ -129,6 +132,16 @@ class Widok {
     this.obserwator.observe(el);
     this.perspektywa();
     this.slonce(this.godzina);
+  }
+
+  stanKamery() {
+    return { p: this.kamera.position.clone().sub(this.ster.target), t: this.ster.target.clone() };
+  }
+  ustawKamere(s: ReturnType<Widok['stanKamery']>) {
+    this.ster.target.copy(s.t);
+    this.kamera.position.copy(s.t).add(s.p);
+    this.ster.update();
+    this.odswiez();
   }
 
   zbliz(k: number) {
@@ -366,7 +379,12 @@ function ustawMotyw(t?: string) {
 
 let wybrany = 0;
 
-function pokaz(d: Scena) {
+function pokaz(d: Scena, zachowaj = false) {
+  // Po zmianie limitu zostaje ten sam wariant, kąt patrzenia i włączone warstwy.
+  const bylo =
+    zachowaj && scena && widok && scena.tytul === d.tytul
+      ? { kamera: widok.stanKamery(), id: scena.warianty[wybrany]?.id, warstwy: { ...widok.warstwy } }
+      : null;
   scena = d;
   wybrany = 0;
   widok?.usun();
@@ -452,6 +470,15 @@ function pokaz(d: Scena) {
       else if (document.fullscreenElement) void document.exitFullscreen();
       else void document.documentElement.requestFullscreen();
     };
+  if (bylo && widok) {
+    const i = d.warianty.findIndex((v) => v.id === bylo.id);
+    if (i > 0) wariant(i);
+    widok.ustawKamere(bylo.kamera);
+    for (const k of ['slonce', 'garaz', 'stoi'] as const) {
+      const g = arkusz.querySelector<HTMLButtonElement>(`[data-warstwa="${k}"]`);
+      if (bylo.warstwy[k] && g && !g.hidden) g.click();
+    }
+  }
   const spokojnie = matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (location.hash === '#obrot' && !spokojnie) widok?.obracaj();
   obslugaLimitow();
@@ -668,7 +695,14 @@ async function polacz() {
 }
 
 ustawMotyw();
-if (window.__SCENA__) pokaz(window.__SCENA__);
+if (window.__OSADZONY__) {
+  window.pokazScene = (d) => pokaz(d, true);
+  matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => {
+    ustawMotyw();
+    widok?.motyw(ciemny() ? CIEMNA : JASNA);
+    if (scena) wariant(wybrany);
+  });
+} else if (window.__SCENA__) pokaz(window.__SCENA__);
 else
   void polacz().catch(() => {
     arkusz.innerHTML = '<p class="stan">Ten widok otwiera się wewnątrz rozmowy, w której policzono chłonność.</p>';

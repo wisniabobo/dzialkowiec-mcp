@@ -25,6 +25,13 @@ function zakladki(lista: Element, zmiana: (b: HTMLElement) => void): void {
   }
 }
 
+// Numer idzie za krzyżykiem w adresie, więc nie trafia do dziennika żadnego serwera.
+document.getElementById('start')?.addEventListener('submit', (e) => {
+  e.preventDefault();
+  const q = (document.getElementById('q') as HTMLInputElement).value.trim();
+  if (q) location.href = `sprawdz.html#${encodeURIComponent(q)}`;
+});
+
 const model = document.getElementById('model') as HTMLIFrameElement;
 const opis = document.getElementById('opis-modelu') as HTMLElement;
 /** Ramka tak wysoka jak widok w środku, żeby na stronie nie było drugiego paska przewijania. */

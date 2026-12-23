@@ -96,7 +96,9 @@ async function pobierzUchwale(url: string): Promise<Uchwala> {
     const pdf = await getDocumentProxy(new Uint8Array(dane));
     const { text, totalPages } = await extractText(pdf, { mergePages: false });
     const tekst = text.join('\n');
-    if (tekst.replace(/\s/g, '').length < 60 * Math.min(totalPages, 5))
+    // Skan albo czcionka bez tabeli znaków: litery widać na stronie, ale w tekście są krzaki.
+    const krzaki = tekst.length > 2000 && !/zabudow|teren|uchwa|przeznacz/i.test(tekst);
+    if (krzaki || tekst.replace(/\s/g, '').length < 60 * Math.min(totalPages, 5))
       return { url: koncowy, tekst: '', strony: totalPages, pliki: [], skan: true };
     return { url: koncowy, tekst: wyczysc(tekst), strony: totalPages, pliki: [], projekt: czyProjekt(tekst) };
   }

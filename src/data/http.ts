@@ -1,20 +1,11 @@
 import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import { KONFIG } from '../config.js';
+import { BladZrodla } from './blad.js';
 
 // Domyślne pół sekundy na nawiązanie połączenia to za mało przy wolniejszym łączu.
 setDefaultAutoSelectFamilyAttemptTimeout(1500);
 
-/** Błąd źródła danych. Komunikat jest gotowy do pokazania użytkownikowi. */
-export class BladZrodla extends Error {
-  constructor(
-    readonly zrodlo: string,
-    komunikat: string,
-    readonly status?: number,
-  ) {
-    super(`${zrodlo}: ${komunikat}`);
-    this.name = 'BladZrodla';
-  }
-}
+export { BladZrodla };
 
 export interface OpcjePobrania {
   zrodlo: string;

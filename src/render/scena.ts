@@ -2,7 +2,7 @@ import type { Analiza } from '../analiza.js';
 import { RODZAJE } from '../engine/rodzaje.js';
 import type { Chlonnosc, Otoczenie, Wariant, Zabudowa } from '../engine/typy.js';
 import { type Obszar, type Pierscien, type Punkt, punktWewnetrzny } from '../geo/geometria.js';
-import { dokladnosc, zastrzezenie } from '../tools/tekst.js';
+import { dokladnosc, zastrzezenie } from '../tools/podpis.js';
 
 /**
  * Scena dla widoku 3D: same współrzędne i liczby, bez logiki. Trafia do widżetu w `_meta`,

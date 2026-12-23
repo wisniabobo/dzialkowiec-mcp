@@ -1,6 +1,3 @@
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-
 const liczba = (nazwa: string, domyslna: number): number => {
   const v = Number(process.env[nazwa]);
   return Number.isFinite(v) && v > 0 ? v : domyslna;
@@ -15,8 +12,8 @@ export const KONFIG = {
   limitCzasu: liczba('DZIALKOWIEC_TIMEOUT_MS', 12_000),
   /** Największa uchwała albo rysunek DXF, jaki pobieramy z sieci [MB]. */
   maksPlikMb: liczba('DZIALKOWIEC_MAKS_PLIK_MB', 60),
-  /** Katalog z tekstami przeczytanych uchwał. Pusta wartość wyłącza pamięć na dysku. */
-  pamiec: process.env.DZIALKOWIEC_PAMIEC ?? join(tmpdir(), 'dzialkowiec-uchwaly'),
+  /** Katalog z tekstami przeczytanych uchwał. Bez wartości: katalog tymczasowy systemu, pusta: bez pamięci na dysku. */
+  pamiec: process.env.DZIALKOWIEC_PAMIEC,
   /** Serwery Overpass, od pierwszego. Kolejny jest pytany dopiero, gdy poprzedni zawiedzie. */
   overpass: (
     process.env.DZIALKOWIEC_OVERPASS_URL ||

@@ -3,6 +3,7 @@
  * dołącza widok 3D ze zbudowanej paczki. Bez sieci.
  *
  *   npm run strona
+ *   npm run strona -- https://twoj-adres.pl/   (adres w linkach i podglądach)
  */
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -18,6 +19,7 @@ import { rysujRzut } from '../src/render/rzut.js';
 import type { Scena } from '../src/render/scena.js';
 
 const CEL = 'strona/gotowa';
+const ADRES = `${(process.argv[2] ?? 'https://dzialkowiec.wisnia.dev').replace(/\/+$/, '')}/`;
 const pl = (v: number, m = 0) =>
   v.toLocaleString('pl-PL', { maximumFractionDigits: m, useGrouping: 'always' }).replace(/\s/g, '\u00a0');
 const esc = (s: string) =>
@@ -142,6 +144,16 @@ for (const p of PRZYKLADY) {
   await writeFile(join(CEL, 'przyklady', `${p.plik}.dxf`), dxfKoncepcji(s));
   await writeFile(join(CEL, 'obrazy', `${p.plik}.svg`), aksonometria(s, 0, { szerokosc: 320, margines: 4 }));
 }
+// Ten sam widok bez sceny: strona „Sprawdź działkę” podaje mu wynik po każdym przeliczeniu.
+await writeFile(
+  join(CEL, 'podglad.html'),
+  `<!doctype html>
+<html lang="pl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light dark"><meta name="robots" content="noindex"><title>Model 3D działki</title>
+<link rel="stylesheet" href="zasoby/kroje.css"><link rel="stylesheet" href="zasoby/widok.css"></head>
+<body><main id="arkusz" class="arkusz" aria-busy="true"><p id="stan" class="stan" role="status">Czekam na dane działki…</p></main>
+<script>window.__OSADZONY__=true</script><script src="zasoby/widok.js"></script></body></html>
+`,
+);
 const pierwszy = PRZYKLADY[0] as (typeof PRZYKLADY)[number];
 
 const karty = PRZYKLADY.map((p, i) => {
@@ -292,6 +304,7 @@ const nauka = [
 ].join('');
 
 const podstaw: Record<string, string> = {
+  ADRES,
   DZIALEK: String(wyniki.length),
   KARTY: karty,
   PIERWSZY: pierwszy.plik,
@@ -302,20 +315,28 @@ const podstaw: Record<string, string> = {
   KROKI: await kroki(),
   NAUKA: nauka,
 };
-const szablon = await readFile('strona/index.html', 'utf8');
-const strona = szablon.replace(/\{\{(\w+)\}\}/g, (_, k: string) => {
-  if (!(k in podstaw)) throw new Error(`nieznane pole ${k}`);
-  return podstaw[k] as string;
-});
-await writeFile(join(CEL, 'index.html'), strona);
-for (const p of ['cad.html', 'strona.css', 'ikona.svg']) await cp(join('strona', p), join(CEL, p));
+for (const plik of ['index.html', 'sprawdz.html', 'cad.html']) {
+  const strona = (await readFile(`strona/${plik}`, 'utf8')).replace(/\{\{(\w+)\}\}/g, (_, k: string) => {
+    if (!(k in podstaw)) throw new Error(`nieznane pole ${k}`);
+    return podstaw[k] as string;
+  });
+  await writeFile(join(CEL, plik), strona);
+}
+for (const p of ['strona.css', 'ikona.svg']) await cp(join('strona', p), join(CEL, p));
 await cp('przyklad.pdf', join(CEL, 'przyklad.pdf'));
 // Pliki zaczynające się od podkreślenia i bez przetwarzania przez Jekylla.
 await writeFile(join(CEL, '.nojekyll'), '');
 
 await build({
-  entryPoints: ['strona/strona.ts', 'strona/cad.ts'],
+  entryPoints: {
+    strona: 'strona/strona.ts',
+    cad: 'strona/cad.ts',
+    sprawdz: 'strona/sprawdz.ts',
+    licz: 'strona/licz.worker.ts',
+  },
   outdir: CEL,
+  // Konfiguracja ze zmiennych środowiskowych ma sens tylko na serwerze; w przeglądarce zostają wartości domyślne.
+  define: { 'process.env': '{}' },
   bundle: true,
   minify: true,
   format: 'esm',

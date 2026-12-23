@@ -1,4 +1,4 @@
-import { BladZrodla } from './http.js';
+import { BladZrodla } from './blad.js';
 
 /**
  * Wybór działek zapisany tak, jak ludzie naprawdę je podają: jeden identyfikator, lista numerów,

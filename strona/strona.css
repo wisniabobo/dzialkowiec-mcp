@@ -479,3 +479,297 @@ pre button {
     grid-template-columns: repeat(2, 1fr);
   }
 }
+
+.szukaj {
+  max-width: 760px;
+  margin: 0 0 22px;
+}
+.szukaj label {
+  display: block;
+  font-weight: 500;
+  margin-bottom: 7px;
+}
+.wiersz {
+  display: flex;
+}
+.wiersz input {
+  flex: 1;
+  min-width: 0;
+  font: 500 20px / 1 Barlow, sans-serif;
+  color: inherit;
+  background: var(--papier);
+  border: 1.5px solid var(--rama);
+  border-right: 0;
+  border-radius: 0;
+  padding: 14px;
+}
+.wiersz input::placeholder {
+  color: var(--szary);
+  opacity: 0.75;
+  font-weight: 400;
+}
+.wiersz .guzik {
+  font-size: 19px;
+}
+.szukaj .drobne {
+  margin: 9px 0 0;
+}
+.proby {
+  font-size: 15px;
+  color: var(--szary);
+  margin: 6px 0 0;
+}
+.proby button,
+.kandydaci button {
+  font: inherit;
+  color: var(--czerwien);
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  margin-right: 16px;
+  text-decoration: underline;
+  text-underline-offset: 0.18em;
+  cursor: pointer;
+}
+.strona-sprawdz .arkusz {
+  scroll-margin-top: 62px;
+}
+.strona-sprawdz h1 {
+  font-size: clamp(34px, 6vw, 56px);
+  margin: 22px 0 16px;
+}
+.postep {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 22px;
+  background: var(--tlo);
+  border-block: 1.5px solid var(--rama);
+  padding: 9px 0;
+  margin: 0 0 22px;
+  font-size: 16px;
+}
+.postep p {
+  margin: 0;
+}
+.krok {
+  color: var(--szary);
+}
+.krok i {
+  font-style: normal;
+}
+.krok.trwa,
+.krok.jest {
+  color: inherit;
+}
+.krok.trwa {
+  font-weight: 600;
+}
+.kandydaci {
+  list-style: none;
+  padding: 0;
+  margin: 6px 0;
+}
+.gdzie {
+  color: var(--szary);
+  margin: -8px 0 18px;
+}
+.dwie {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
+  gap: 32px;
+}
+.dwie img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid var(--linia);
+  background: #fff;
+}
+.fakty {
+  margin: 0 0 14px;
+}
+.fakty div {
+  display: grid;
+  grid-template-columns: 11em minmax(0, 1fr);
+  gap: 4px 18px;
+  border-top: 1px solid var(--linia);
+  padding: 9px 0;
+}
+.fakty dt {
+  font-weight: 600;
+}
+.fakty details + details {
+  margin-top: 4px;
+}
+.fakty dd {
+  margin: 0;
+}
+.fakty .cale {
+  grid-template-columns: 1fr;
+}
+.fakty .cale dt {
+  display: none;
+}
+.czekam {
+  color: var(--szary);
+}
+.ostrzezenie {
+  border-left: 5px solid var(--czerwien);
+  padding: 3px 0 3px 14px;
+  max-width: 46em;
+}
+.wlasna {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: end;
+  margin: 14px 0;
+}
+.wlasna label {
+  font-size: 15px;
+  font-weight: 500;
+}
+.wlasna label:nth-of-type(2) {
+  flex: 1 1 260px;
+}
+.wlasna input,
+.panel input,
+.panel select {
+  display: block;
+  width: 100%;
+  font: 400 17px / 1.2 Barlow, sans-serif;
+  color: inherit;
+  background: var(--papier);
+  border: 1px solid var(--rama);
+  border-radius: 0;
+  padding: 10px;
+}
+.wlasna .guzik {
+  padding: 12px 18px;
+}
+.zapisy {
+  white-space: pre-wrap;
+  font-size: 15px;
+  line-height: 1.5;
+  max-height: 420px;
+  overflow: auto;
+  border-block: 1px solid var(--linia);
+  padding: 12px 0;
+  margin: 4px 0 12px;
+}
+.kreator {
+  display: grid;
+  grid-template-columns: 262px minmax(0, 1fr);
+  gap: 28px;
+  margin: 18px 0;
+}
+.limit {
+  border-top: 1px solid var(--linia);
+  padding: 8px 0;
+}
+.limit label {
+  font-weight: 500;
+  font-size: 16px;
+}
+.liczba {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 15px;
+  color: var(--szary);
+}
+.panel .liczba input {
+  width: 6em;
+  flex: none;
+  color: var(--tusz);
+}
+.panel select {
+  margin-top: 4px;
+}
+.zrodlo {
+  font-size: 14px;
+  line-height: 1.35;
+  color: var(--szary);
+  margin-top: 4px;
+}
+.zrodlo summary {
+  padding: 0;
+  color: var(--czerwien);
+}
+.zrodlo q {
+  color: var(--tusz);
+}
+#liczenie {
+  min-height: 1.6em;
+  font-weight: 500;
+}
+#bramka {
+  border: 1.5px dashed var(--rama);
+  padding: clamp(20px, 5vw, 56px) clamp(18px, 4vw, 44px);
+}
+#bramka h3 {
+  font: 600 27px / 1.1 "Barlow Condensed", Barlow, sans-serif;
+  margin: 0 0 10px;
+}
+#bramka p {
+  max-width: 36em;
+}
+.zamkniety iframe,
+.zamkniety #liczenie {
+  display: none;
+}
+[hidden] {
+  display: none !important;
+}
+.zagrozenia {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 18px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  gap: 0 34px;
+}
+.zagrozenia li {
+  border-top: 1.5px solid var(--rama);
+  padding: 11px 0 14px;
+}
+.zagrozenia .stop {
+  border-top: 5px solid var(--czerwien);
+}
+.zagrozenia h3 {
+  font: 500 19px / 1.25 Barlow, sans-serif;
+  margin: 0 0 6px;
+}
+.zagrozenia .stop h3 b {
+  color: var(--czerwien);
+}
+.zagrozenia p {
+  margin: 0 0 5px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 900px) {
+  .dwie,
+  .kreator {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .panel {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+    gap: 0 18px;
+  }
+}
+@media (max-width: 560px) {
+  .fakty div {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .wiersz input {
+    font-size: 17px;
+  }
+  .strona-sprawdz .arkusz {
+    margin-inline: -8px;
+  }
+}

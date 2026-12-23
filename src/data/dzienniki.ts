@@ -35,6 +35,12 @@ export function adresyDziennika(tekst: string): string[] {
   return wynik;
 }
 
+/** Z pól rejestru: „Dziennik Urzędowy Woj. Mazowieckiego” i „… 2018.10157” albo „… z 2018 r. poz. 10157”. */
+export function adresZRejestru(dziennik: string, numer: string): string | undefined {
+  const krotki = numer.match(/\b(20\d{2})[./](\d{1,5})\b/);
+  return adresyDziennika(krotki ? `${dziennik} z ${krotki[1]} r. poz. ${krotki[2]}` : numer)[0];
+}
+
 /**
  * Projekt uchwały wygląda jak uchwała, ale nie obowiązuje i bywa zmieniony przed głosowaniem. Uchwała ma numer
  * („XVI/312/19”), projekt ma kropki w jego miejscu albo stoi za zarządzeniem o skierowaniu pod obrady.

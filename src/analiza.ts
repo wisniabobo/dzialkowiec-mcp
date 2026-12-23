@@ -5,50 +5,22 @@ import { znajdzAdres } from './data/adresy.js';
 import { budynkiZEwidencji } from './data/budynki.js';
 import { type Ewidencja, ewidencjaWPunkcie } from './data/egib.js';
 import { BladZrodla, sprobuj } from './data/http.js';
-import { limityZTekstu, type OdczytanyLimit, type OdczytLimitow } from './data/limity.js';
-import { type OtoczenieOsm, pobierzOtoczenie } from './data/osm.js';
-import { type StanPlanistyczny, stanPlanistyczny, uchwalyPlanu } from './data/plany.js';
-import { rozpoznajSasiedztwo, type Sasiad } from './data/sasiedztwo.js';
-import { znajdzZapisy } from './data/uchwala.js';
+import { limityZTekstu, type OdczytLimitow } from './data/limity.js';
+import { pobierzOtoczenie } from './data/osm.js';
+import { dokumentyAktu, type StanPlanistyczny, stanPlanistyczny, uchwalyPlanu } from './data/plany.js';
+import { rozpoznajSasiedztwo } from './data/sasiedztwo.js';
+import { type ZnalezioneZapisy, znajdzZapisy } from './data/uchwala.js';
 import { type DzialkaEwid, dzialkaWPunkcie, dzialkiPoId, dzialkiPoNazwie, podzialyDzialki } from './data/uldk.js';
 import { rozbijObreb, rozwinWybor, skrocDzialki, type Wybor } from './data/wybor.js';
 import { type Kategoria, sprawdzZagrozenia, type Zagrozenie } from './data/zagrozenia.js';
-import { ocenProjekt, policzChlonnosc, type ZapytanieChlonnosci } from './engine/chlonnosc.js';
-import { RODZAJE } from './engine/rodzaje.js';
-import type { Chlonnosc, Ustalenia, Zabudowa, Zalozenia } from './engine/typy.js';
-import { mieszkaniaWPowiecie } from './engine/wzorce.js';
-import { type Dzialka, doPuwg, dzialkaZObrysow, type Ksztalt, kompleksy, ksztalt, zPuwg } from './geo/dzialka.js';
-import {
-  odleglosc,
-  type Punkt,
-  pole,
-  polePierscienia,
-  przeciecie,
-  punktWewnetrzny,
-  wewnatrz,
-} from './geo/geometria.js';
+import { ocenProjekt } from './engine/chlonnosc.js';
+import type { Zabudowa } from './engine/typy.js';
+import { type Dzialka, doPuwg, dzialkaZObrysow, kompleksy, ksztalt } from './geo/dzialka.js';
+import { odleglosc, type Punkt, polePierscienia, punktWewnetrzny } from './geo/geometria.js';
 import { naPuwg, wPolsce, zPuwg92 } from './geo/puwg.js';
-import { przepis } from './law/zrodla.js';
+import { type Analiza, idAnalizy, type ParametryChlonnosci, policzTeren, type Teren, zapytanie } from './licz.js';
 
-export interface Teren {
-  ewid: DzialkaEwid[];
-  /** Zwięzły zapis wszystkich działek, np. „141201_1.0001.6509-6518”. Można go podać w kolejnym zapytaniu. */
-  nazwa: string;
-  dzialka: Dzialka;
-  /** Części, które się nie stykają (od największej). Zwykle jedna. */
-  czesci: Dzialka[];
-  /** Niezabudowane działki po sąsiedzku, które można by dokupić. */
-  wolne: Sasiad[];
-  ksztalt: Ksztalt;
-  dlugosc: number;
-  szerokosc: number;
-  ewidencja: Ewidencja | null;
-  osm: OtoczenieOsm | null;
-  dzialkiDrogowe: string[];
-  /** W granicach administracyjnych miasta (z kodu rodzaju gminy w identyfikatorze). */
-  miasto: boolean;
-  uwagi: string[];
-}
+export * from './licz.js';
 
 /** Prosta pamięć z limitem: najstarsze wpisy wypadają pierwsze. */
 class Pamiec<T> {
@@ -288,22 +260,6 @@ async function wczytajTeren(ewid: DzialkaEwid[], brak: string[]): Promise<Teren>
   };
 }
 
-/** Jedna z osobnych części terenu jako samodzielny teren z własnymi działkami. */
-function czescTerenu(t: Teren, d: Dzialka): Teren {
-  const ewid = t.ewid.filter((e) => {
-    const o = e.obrysy[0];
-    return o && wewnatrz(zPuwg(d, punktWewnetrzny([o])), d.obrys);
-  });
-  return {
-    ...t,
-    ewid: ewid.length ? ewid : t.ewid,
-    nazwa: skrocDzialki((ewid.length ? ewid : t.ewid).map((e) => e.id)),
-    dzialka: d,
-    czesci: [d],
-    ksztalt: ksztalt(d.obrys),
-  };
-}
-
 export const plan = (t: Teren): Promise<StanPlanistyczny> => stanPlanistyczny(t.dzialka);
 
 /** Sprawdzenia ruszają od razu, równolegle z zapytaniem o plan. */
@@ -326,84 +282,17 @@ export const zagrozenia = (
     zakres,
   );
 
-export interface ParametryChlonnosci {
-  zabudowa: Zabudowa;
-  ustalenia: Ustalenia;
-  zalozenia?: Partial<Omit<Zalozenia, 'zabudowa'>>;
-  /** Boki od strony drogi wskazane ręcznie, np. ["A"]. */
-  drogaOdBoku?: string[];
-}
-
-export interface Analiza {
-  id: string;
-  teren: Teren;
-  parametry: ParametryChlonnosci;
-  wynik: Chlonnosc;
-  /** Skąd wzięto limity, gdy nie podał ich użytkownik. */
-  zrodloLimitow?: string;
-  /** Pozostałe części terenu, gdy działki się nie stykają. Ta analiza dotyczy największej. */
-  pozostale: Analiza[];
-}
-
 const analizy = new Pamiec<Analiza>(80);
 export const analiza = (id: string): Analiza | undefined => analizy.get(id.toLowerCase());
 
-const MAKS_POWIERZCHNIA = 80_000;
-/** Skrawków mniejszych niż 100 m² nie liczymy jako osobnych terenów budowlanych. */
-const MIN_CZESC = 100;
-const MAKS_CZESCI = 6;
-
 /** Liczy chłonność i zapamiętuje wynik pod krótkim identyfikatorem, żeby raport nie musiał powtarzać danych. */
 export function policz(t: Teren, p: ParametryChlonnosci, zrodloLimitow?: string): Analiza {
-  if (t.czesci.length > 1) {
-    const [glowna, ...reszta] = t.czesci.filter((c, i) => i === 0 || c.powierzchnia >= MIN_CZESC).slice(0, MAKS_CZESCI);
-    const pozostale = reszta.map((c) => policz(czescTerenu(t, c), p, zrodloLimitow));
-    return { ...policz(czescTerenu(t, glowna as Dzialka), p, zrodloLimitow), pozostale };
-  }
-  if (t.dzialka.powierzchnia > MAKS_POWIERZCHNIA)
-    throw new BladZrodla('Chłonność', 'teren ma ponad 8 ha. Podziel go na etapy i policz każdy osobno', 400);
-  const id = createHash('sha1')
-    .update(JSON.stringify([t.ewid.map((e) => e.id).sort(), p]))
-    .digest('hex')
-    .slice(0, 6);
-  const jest = analizy.get(id);
+  // Teren w kilku częściach dostaje identyfikator największej, a każda część trafia do pamięci osobno.
+  const jest = t.czesci.length === 1 ? analizy.get(idAnalizy(t, p)) : undefined;
   if (jest) return jest;
-  const wynik = policzChlonnosc(zapytanie(t, p));
-  const naKilku = budynekNaKilkuDzialkach(t, wynik);
-  if (naKilku) wynik.uwagi.push(naKilku);
-  return analizy.set(id, { id, teren: t, parametry: p, wynik, zrodloLimitow, pozostale: [] });
-}
-
-function zapytanie(t: Teren, p: ParametryChlonnosci): ZapytanieChlonnosci {
-  const dzialka: Dzialka = {
-    ...t.dzialka,
-    boki: t.dzialka.boki.map((b) =>
-      p.drogaOdBoku?.length
-        ? {
-            ...b,
-            sasiedztwo: p.drogaOdBoku.includes(b.id)
-              ? 'droga'
-              : b.sasiedztwo === 'droga'
-                ? 'niezabudowana'
-                : b.sasiedztwo,
-          }
-        : b,
-    ),
-  };
-  return {
-    dzialka,
-    zabudowa: p.zabudowa,
-    ustalenia: p.ustalenia,
-    zalozenia: p.zalozenia,
-    // Gdy plan podaje linię zabudowy, to ona rozstrzyga o odsunięciu od drogi.
-    otoczenie: {
-      budynki: t.osm?.budynki ?? [],
-      drogi: p.ustalenia.liniaZabudowy === undefined ? (t.osm?.drogi ?? []) : [],
-    },
-    szerokosc: t.szerokosc,
-    dlugosc: t.dlugosc,
-    rynek: mieszkaniaWPowiecie(t.ewid[0]?.id),
-  };
+  const a = policzTeren(t, p, zrodloLimitow);
+  for (const x of a.pozostale) analizy.set(x.id, x);
+  return analizy.set(a.id, a);
 }
 
 /** Ocenia projekt z pliku DXF przy limitach z wcześniejszej analizy tej samej działki. */
@@ -425,75 +314,79 @@ export function ocenRysunek(
   return { projekt, ocena: analizy.set(id, { ...a, id, wynik, pozostale: [] }) };
 }
 
-/** Dom albo blok postawiony na granicy dwóch działek: wolno, ale najpierw trzeba uporządkować własność. */
-function budynekNaKilkuDzialkach(t: Teren, c: Chlonnosc): string | undefined {
-  if (t.ewid.length < 2) return undefined;
-  for (const b of c.warianty[0]?.bryly ?? []) {
-    const pod = t.ewid.filter(
-      (e) =>
-        pole(
-          przeciecie(
-            [b.rzut],
-            e.obrysy.map((o) => o.map((p) => zPuwg(t.dzialka, p))),
-          ),
-        ) > 1,
-    );
-    if (pod.length > 1)
-      return `Budynek stoi na ${pod.length} działkach naraz (${skrocDzialki(pod.map((e) => e.id))}). To dozwolone, gdy tworzą jedną działkę budowlaną. Jeśli mają osobne księgi wieczyste, przed wnioskiem o pozwolenie połącz je w jedną nieruchomość (${przepis('KW', 'art. 21')}), inaczej od granicy między nimi trzeba zachować odległości jak od sąsiada.`;
-  }
-  return undefined;
-}
-
 export interface ZrodloUchwaly {
   tytul: string;
   url: string;
+  /** Inne adresy tej samej uchwały, gdyby pierwszy zawiódł. */
+  zapas?: string[];
+  /** Od kiedy obowiązuje. */
+  od?: string;
 }
 
-/** Odnośniki do uchwał: najpierw dokumenty z rejestru, potem to, co podaje serwis gminy. */
+/**
+ * Uchwały, z których składa się plan. Pierwsza jest ta, którą wskazuje serwis gminy, potem od najnowszej, bo zmiana
+ * planu ma pierwszeństwo przed tekstem pierwotnym. Na końcu odnośniki ze strony gminy.
+ */
 export async function uchwaly(p: StanPlanistyczny): Promise<ZrodloUchwaly[]> {
-  const akty = p.mpzp.akty.filter((a) => a.obowiazuje && a.id).slice(0, 3);
-  const dokumenty = await Promise.all(akty.map((a) => sprobuj(uchwalyPlanu(a.id))));
+  const akty = p.mpzp.akty.filter((a) => a.obowiazuje).slice(0, 2);
+  const zAktow = await Promise.all(
+    akty.map(async (a): Promise<ZrodloUchwaly[]> => {
+      const d = await sprobuj(dokumentyAktu(a.strona));
+      if (d.ok && d.dane.length)
+        return d.dane.map((x) => ({ tytul: x.tytul, url: x.linki[0] as string, zapas: x.linki.slice(1), od: x.od }));
+      const w = a.id ? await sprobuj(uchwalyPlanu(a.id)) : null;
+      return w?.ok ? w.dane.map((x) => ({ tytul: x.tytul, url: x.linki[0] as string, zapas: x.linki.slice(1) })) : [];
+    }),
+  );
+  const numer = Object.entries(p.mpzp.atrybuty).find(
+    ([k, v]) => /^(numer|nr|numer_uchwaly|uchwala|nr uchwały)$/i.test(k) && /\d/.test(v),
+  )?.[1];
+  const pasuje = (u: ZrodloUchwaly) => !!numer && u.tytul.replace(/\s/g, '').includes(numer.replace(/\s/g, ''));
   const lista = [
-    ...dokumenty.flatMap((d) =>
-      d.ok ? d.dane.map((x) => ({ tytul: x.tytul.slice(0, 140), url: x.linki[0] as string })) : [],
-    ),
+    ...zAktow.flat().sort((a, b) => Number(pasuje(b)) - Number(pasuje(a))),
     ...p.mpzp.linki.slice(0, 3).map((url) => ({ tytul: 'Serwis gminy', url })),
   ];
   return lista.filter((x, i) => lista.findIndex((y) => y.url === x.url) === i);
 }
 
-/** Rodzaj zabudowy, od którego warto zacząć przy danym symbolu. Bez wartości, gdy symbol o tym nie mówi. */
-export function zabudowaZSymbolu(symbol = ''): Zabudowa | undefined {
-  const s = symbol.replace(/[^A-Za-z/,-]/g, '').toUpperCase();
-  if (/MW/.test(s)) return 'wielorodzinna';
-  if (/MNS/.test(s)) return 'szeregowa';
-  if (/MN|MR|RM|^M(?![UW])/.test(s)) return 'jednorodzinna';
-  if (/UC|UH/.test(s)) return 'handlowa';
-  if (/^U|MU/.test(s)) return /MU/.test(s) ? undefined : 'biurowa';
-  return /^P/.test(s) ? 'magazynowa' : undefined;
-}
-
-/** Odczytane limity w postaci, której potrzebuje silnik. Limit w metrach kwadratowych przeliczamy na udział działki. */
-export function ustaleniaZLimitow(l: OdczytanyLimit[], z: Zabudowa, powierzchnia: number): Ustalenia {
-  const v = Object.fromEntries(l.map((x) => [x.pole, x.wartosc])) as Partial<Record<OdczytanyLimit['pole'], number>>;
-  const zMetrow = v.zabudowaM2 && powierzchnia > 0 ? Math.min(1, v.zabudowaM2 / powierzchnia) : undefined;
-  const zabudowa =
-    zMetrow !== undefined && v.zabudowa !== undefined ? Math.min(zMetrow, v.zabudowa) : (v.zabudowa ?? zMetrow);
-  const u: Ustalenia = {
-    intensywnosc: v.intensywnosc,
-    zabudowa,
-    zielen: v.zielen,
-    wysokosc: v.wysokosc,
-    kondygnacje: v.kondygnacje,
-    minDzialka: v.minDzialka,
-    ...(RODZAJE[z].mieszkalny ? { miejscNaMieszkanie: v.parking } : { miejscNa100m2: v.parking }),
-  };
-  return Object.fromEntries(Object.entries(u).filter(([, x]) => x !== undefined));
-}
-
 export interface LimityPlanu extends OdczytLimitow {
   url: string;
   symbol: string;
+}
+
+export interface TrafioneZapisy {
+  zrodlo: ZrodloUchwaly;
+  /** Uchwały nowsze od tej, w której jest teren. Mogły coś w nim zmienić, więc trzeba je sprawdzić. */
+  nowsze: ZrodloUchwaly[];
+  zapisy: ZnalezioneZapisy;
+}
+
+/** Tyle uchwał jednego planu czytamy, szukając terenu. */
+const MAKS_UCHWAL = 4;
+
+/** Szuka zapisów o terenie w kolejnych uchwałach planu. Bez trafienia zwraca to, co było najbliżej. */
+export async function zapisyTerenu(
+  lista: ZrodloUchwaly[],
+  symbol: string,
+): Promise<{ trafione?: TrafioneZapisy; najblizsze?: ZnalezioneZapisy; bledy: { url: string; blad: string }[] }> {
+  const bledy: { url: string; blad: string }[] = [];
+  let najblizsze: ZnalezioneZapisy | undefined;
+  for (const zrodlo of lista.slice(0, MAKS_UCHWAL))
+    for (const url of [zrodlo.url, ...(zrodlo.zapas ?? [])].slice(0, 2)) {
+      const r = await sprobuj(znajdzZapisy(url, symbol));
+      if (!r.ok) {
+        bledy.push({ url, blad: r.blad });
+        continue;
+      }
+      // Projekt nie obowiązuje, więc nie bierzemy z niego ani jednej liczby.
+      if (r.dane.w.znaleziono && !r.dane.u.projekt) {
+        const nowsze = lista.filter((x) => x !== zrodlo && !!x.od && !!zrodlo.od && x.od > zrodlo.od);
+        return { trafione: { zrodlo: { ...zrodlo, url: r.dane.u.url }, nowsze, zapisy: r.dane }, bledy };
+      }
+      if (!najblizsze || r.dane.skan || r.dane.u.projekt) najblizsze = r.dane;
+      if (r.dane.u.tekst.length > 5000) break;
+    }
+  return { najblizsze, bledy };
 }
 
 /** Limity z uchwały dla symbolu, który podaje urząd albo użytkownik. Null, gdy brakuje symbolu, linku albo zapisów. */
@@ -503,29 +396,8 @@ export async function limityZUchwaly(
   symbol: string | undefined = p.mpzp.symbol,
 ): Promise<LimityPlanu | null> {
   if (!symbol) return null;
-  for (const { url } of (await uchwaly(p)).slice(0, 2)) {
-    const r = await sprobuj(znajdzZapisy(url, symbol));
-    // Projekt nie obowiązuje, więc nie bierzemy z niego ani jednej liczby.
-    if (!r.ok || !r.dane.w.znaleziono || r.dane.u.projekt) continue;
-    const o = limityZTekstu(r.dane.w, zabudowa, symbol);
-    if (o.limity.some((l) => l.pole !== 'parking')) return { ...o, url: r.dane.u.url, symbol };
-  }
-  return null;
-}
-
-/** Limity ze strefy planu ogólnego: przydatne, gdy nie ma planu miejscowego ani decyzji WZ. */
-export function limityZPlanuOgolnego(p: StanPlanistyczny): { ustalenia: Ustalenia; opis: string } | null {
-  const zrodlo = p.pog ?? p.pogProjekt;
-  const s = zrodlo?.strefy[0];
-  if (!s || (s.intensywnosc === undefined && s.wysokosc === undefined && s.zabudowa === undefined)) return null;
-  return {
-    ustalenia: {
-      intensywnosc: s.intensywnosc,
-      wysokosc: s.wysokosc,
-      zabudowa: s.zabudowa,
-      zielen: s.zielen,
-      srodmiejska: zrodlo?.srodmiejska || undefined,
-    },
-    opis: `${p.pog ? 'plan ogólny' : 'projekt planu ogólnego'}, strefa ${s.oznaczenie}`,
-  };
+  const { trafione } = await zapisyTerenu(await uchwaly(p), symbol);
+  if (!trafione) return null;
+  const o = limityZTekstu(trafione.zapisy.w, zabudowa, symbol);
+  return o.limity.some((l) => l.pole !== 'parking') ? { ...o, url: trafione.zrodlo.url, symbol } : null;
 }

@@ -3,7 +3,7 @@ import type { Analiza } from '../analiza.js';
 import { pietra } from '../engine/pietra.js';
 import type { Wariant } from '../engine/typy.js';
 import { type Obszar, type Pierscien, type Punkt, polePierscienia } from '../geo/geometria.js';
-import { zastrzezenie } from '../tools/tekst.js';
+import { zastrzezenie } from '../tools/podpis.js';
 
 /** glTF 2.0 binarny (GLB): otwiera go Blender, SketchUp, Rhino, Windows 3D i przeglądarki. Metry, oś Y w górę. */
 interface Siatka {

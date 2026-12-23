@@ -15,6 +15,7 @@ import {
 import { naPuwg, zPuwg92 } from '../geo/puwg.js';
 import { type KategoriaDrogi, odlegloscOdJezdni } from '../law/wt.js';
 import { BladZrodla, GODZINA, json, sprobuj } from './http.js';
+import { doPamieci, zPamieci } from './pamiec.js';
 
 interface Element {
   type: 'node' | 'way' | 'relation';
@@ -187,7 +188,13 @@ node${wokolSrodka(700)}[highway=bus_stop];node${wokolSrodka(900)}[railway~"^(tra
 /** Łączny czas na OpenStreetMap. Po nim analiza idzie dalej na danych z ewidencji. */
 const BUDZET = 11_000;
 
+const DWA_TYGODNIE = 14 * 24 * GODZINA;
+
 async function zapytaj(tresc: string): Promise<Element[]> {
+  // Publiczne serwery Overpass mają limity, a okolica działki nie zmienia się z dnia na dzień.
+  const klucz = `osm-1:${tresc}`;
+  const bylo = await zPamieci<Element[]>(klucz, DWA_TYGODNIE);
+  if (bylo) return bylo;
   let blad: unknown;
   const start = Date.now();
   for (const url of KONFIG.overpass) {
@@ -203,7 +210,10 @@ async function zapytaj(tresc: string): Promise<Element[]> {
         proby: url === KONFIG.overpass[0] ? 2 : 1,
         przerwa: 900,
       });
-      if (o.elements) return o.elements;
+      if (o.elements) {
+        void doPamieci(klucz, o.elements);
+        return o.elements;
+      }
     } catch (e) {
       blad ??= e;
     }

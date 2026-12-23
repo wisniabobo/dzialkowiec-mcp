@@ -1,0 +1,53 @@
+[Unit]
+Description=Dzialkowiec: analiza dzialek (strona i serwer MCP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=dzialkowiec
+Group=dzialkowiec
+WorkingDirectory=/opt/dzialkowiec/aktualne
+ExecStart=/usr/bin/node --max-old-space-size=600 dist/index.js --http
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=3377
+Environment=DZIALKOWIEC_ADRES_PUBLICZNY=https://DOMENA
+Environment=DZIALKOWIEC_STRONA=/opt/dzialkowiec/aktualne/strona
+Environment=DZIALKOWIEC_PAMIEC=/var/lib/dzialkowiec
+Environment=DZIALKOWIEC_PROCESY=2
+Environment=DZIALKOWIEC_LIMIT=300
+Restart=always
+RestartSec=3
+TimeoutStopSec=15
+
+# Na tym samym serwerze moga dzialac inne strony, wiec ta usluga dostaje tylko czesc maszyny.
+CPUQuota=150%
+CPUWeight=50
+Nice=5
+MemoryHigh=1200M
+MemoryMax=1500M
+TasksMax=200
+
+# Usluga czyta internet i pisze tylko do swojego katalogu.
+StateDirectory=dzialkowiec
+UMask=0077
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

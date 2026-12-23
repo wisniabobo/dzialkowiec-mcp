@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="pl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Sprawdź działkę: plan, zagrożenia, PUM i 3D – Działkowiec</title>
+<meta name="description" content="Wpisz numer polskiej działki albo adres. Zobaczysz plan miejscowy, 15 rodzajów zagrożeń i budynek, który się zmieści, w 3D. Za darmo, bez konta.">
+<link rel="canonical" href="{{ADRES}}sprawdz.html">
+<link rel="icon" href="ikona.svg" type="image/svg+xml">
+<link rel="stylesheet" href="zasoby/kroje.css">
+<link rel="stylesheet" href="strona.css">
+</head>
+<body class="strona-sprawdz">
+<a class="pomin" href="#szukaj">Przejdź do wyszukiwania</a>
+<header class="gora">
+  <a class="znak" href="./"><img src="ikona.svg" alt="" width="30" height="30">Działkowiec</a>
+  <nav aria-label="Strona">
+    <a href="./#przyklady">Przykłady</a>
+    <a href="./#dokladnosc">Dokładność</a>
+    <a href="./#instalacja">W czacie</a>
+    <a href="cad.html">Podgląd DXF</a>
+    <a href="https://github.com/wisniabobo/dzialkowiec-mcp">GitHub</a>
+  </nav>
+</header>
+<main>
+  <h1>Sprawdź działkę</h1>
+  <form id="szukaj" class="szukaj">
+    <label for="q">Numer działki, adres albo współrzędne</label>
+    <div class="wiersz"><input id="q" name="q" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required minlength="3" maxlength="4000" placeholder="126102_9.0042.796"><button class="guzik glowny" type="submit">Sprawdź</button></div>
+    <p class="drobne">Kilka działek naraz? Oddziel je przecinkiem: 6509, 6510, 6512-6530. Bez konta. Nie zapisujemy, kto sprawdza którą działkę.</p>
+    <p class="proby" id="proby">Na próbę: <button type="button" data-q="126102_9.0042.796">blok w Krakowie</button><button type="button" data-q="026201_1.0008.39/20">działka w Legnicy</button><button type="button" data-q="302116_4.0001.1211/5">działka w Swarzędzu</button></p>
+  </form>
+  <div id="stan" class="postep" role="status" hidden></div>
+  <div id="wynik" hidden></div>
+</main>
+<footer class="stopa">
+  <p>Koncepcja wstępna z publicznych rejestrów. Przed decyzją sprawdź ostateczne dane w urzędzie i u architekta. To nie jest porada prawna ani wycena.</p>
+  <p>Dane: GUGiK, Rejestr Urbanistyczny, serwisy gmin, © <a href="https://www.openstreetmap.org/copyright">współtwórcy OpenStreetMap</a>. Kod: <a href="https://github.com/wisniabobo/dzialkowiec-mcp">GitHub</a>, licencja MIT. Zły wynik? <a href="https://github.com/wisniabobo/dzialkowiec-mcp/issues/new?template=zly-wynik.yml">Zgłoś działkę</a>.</p>
+</footer>
+<script src="sprawdz.js" type="module"></script>
+</body>
+</html>

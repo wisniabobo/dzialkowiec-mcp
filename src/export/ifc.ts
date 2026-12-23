@@ -3,7 +3,7 @@ import type { Analiza } from '../analiza.js';
 import { pietra } from '../engine/pietra.js';
 import type { Wariant } from '../engine/typy.js';
 import { type Pierscien, polePierscienia } from '../geo/geometria.js';
-import { zastrzezenie } from '../tools/tekst.js';
+import { zastrzezenie } from '../tools/podpis.js';
 import { WERSJA } from '../zasoby.js';
 
 /**

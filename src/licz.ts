@@ -1,0 +1,206 @@
+import { BladZrodla } from './data/blad.js';
+import type { Ewidencja } from './data/egib.js';
+import type { OdczytanyLimit } from './data/limity.js';
+import type { OtoczenieOsm } from './data/osm.js';
+import type { StanPlanistyczny } from './data/plany.js';
+import type { Sasiad } from './data/sasiedztwo.js';
+import type { DzialkaEwid } from './data/uldk.js';
+import { skrocDzialki } from './data/wybor.js';
+import { policzChlonnosc, type ZapytanieChlonnosci } from './engine/chlonnosc.js';
+import { RODZAJE } from './engine/rodzaje.js';
+import type { Chlonnosc, Ustalenia, Zabudowa, Zalozenia } from './engine/typy.js';
+import { mieszkaniaWPowiecie } from './engine/wzorce.js';
+import { type Dzialka, type Ksztalt, ksztalt, zPuwg } from './geo/dzialka.js';
+import { pole, przeciecie, punktWewnetrzny, wewnatrz } from './geo/geometria.js';
+import { przepis } from './law/zrodla.js';
+
+/**
+ * Obliczenia na danych, które ktoś już pobrał. Bez sieci, dysku i modułów Node, więc ten sam kod liczy
+ * w rozmowie, w raporcie i w przeglądarce na stronie.
+ */
+
+export interface Teren {
+  ewid: DzialkaEwid[];
+  /** Zwięzły zapis wszystkich działek, np. „141201_1.0001.6509-6518”. Można go podać w kolejnym zapytaniu. */
+  nazwa: string;
+  dzialka: Dzialka;
+  /** Części, które się nie stykają (od największej). Zwykle jedna. */
+  czesci: Dzialka[];
+  /** Niezabudowane działki po sąsiedzku, które można by dokupić. */
+  wolne: Sasiad[];
+  ksztalt: Ksztalt;
+  dlugosc: number;
+  szerokosc: number;
+  ewidencja: Ewidencja | null;
+  osm: OtoczenieOsm | null;
+  dzialkiDrogowe: string[];
+  /** W granicach administracyjnych miasta (z kodu rodzaju gminy w identyfikatorze). */
+  miasto: boolean;
+  uwagi: string[];
+}
+
+export interface ParametryChlonnosci {
+  zabudowa: Zabudowa;
+  ustalenia: Ustalenia;
+  zalozenia?: Partial<Omit<Zalozenia, 'zabudowa'>>;
+  /** Boki od strony drogi wskazane ręcznie, np. ["A"]. */
+  drogaOdBoku?: string[];
+}
+
+export interface Analiza {
+  id: string;
+  teren: Teren;
+  parametry: ParametryChlonnosci;
+  wynik: Chlonnosc;
+  /** Skąd wzięto limity, gdy nie podał ich użytkownik. */
+  zrodloLimitow?: string;
+  /** Pozostałe części terenu, gdy działki się nie stykają. Ta analiza dotyczy największej. */
+  pozostale: Analiza[];
+}
+
+const MAKS_POWIERZCHNIA = 80_000;
+/** Skrawków mniejszych niż 100 m² nie liczymy jako osobnych terenów budowlanych. */
+const MIN_CZESC = 100;
+const MAKS_CZESCI = 6;
+
+/** Krótki, powtarzalny skrót: ta sama działka i te same limity dają zawsze ten sam identyfikator. */
+function skrot(tekst: string): string {
+  let [a, b] = [0xdeadbeef, 0x41c6ce57];
+  for (let i = 0; i < tekst.length; i++) {
+    const z = tekst.charCodeAt(i);
+    a = Math.imul(a ^ z, 2654435761);
+    b = Math.imul(b ^ z, 1597334677);
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+  return (a >>> 0).toString(16).padStart(8, '0').slice(0, 6);
+}
+
+export function policzTeren(t: Teren, p: ParametryChlonnosci, zrodloLimitow?: string): Analiza {
+  if (t.czesci.length > 1) {
+    const [glowna, ...reszta] = t.czesci.filter((c, i) => i === 0 || c.powierzchnia >= MIN_CZESC).slice(0, MAKS_CZESCI);
+    const pozostale = reszta.map((c) => policzTeren(czescTerenu(t, c), p, zrodloLimitow));
+    return { ...policzTeren(czescTerenu(t, glowna as Dzialka), p, zrodloLimitow), pozostale };
+  }
+  if (t.dzialka.powierzchnia > MAKS_POWIERZCHNIA)
+    throw new BladZrodla('Chłonność', 'teren ma ponad 8 ha. Podziel go na etapy i policz każdy osobno', 400);
+  const wynik = policzChlonnosc(zapytanie(t, p));
+  const naKilku = budynekNaKilkuDzialkach(t, wynik);
+  if (naKilku) wynik.uwagi.push(naKilku);
+  return { id: idAnalizy(t, p), teren: t, parametry: p, wynik, zrodloLimitow, pozostale: [] };
+}
+
+export const idAnalizy = (t: Teren, p: ParametryChlonnosci): string =>
+  skrot(JSON.stringify([t.ewid.map((e) => e.id).sort(), p]));
+
+/** Jedna z osobnych części terenu jako samodzielny teren z własnymi działkami. */
+function czescTerenu(t: Teren, d: Dzialka): Teren {
+  const ewid = t.ewid.filter((e) => {
+    const o = e.obrysy[0];
+    return o && wewnatrz(zPuwg(d, punktWewnetrzny([o])), d.obrys);
+  });
+  return {
+    ...t,
+    ewid: ewid.length ? ewid : t.ewid,
+    nazwa: skrocDzialki((ewid.length ? ewid : t.ewid).map((e) => e.id)),
+    dzialka: d,
+    czesci: [d],
+    ksztalt: ksztalt(d.obrys),
+  };
+}
+
+export function zapytanie(t: Teren, p: ParametryChlonnosci): ZapytanieChlonnosci {
+  const dzialka: Dzialka = {
+    ...t.dzialka,
+    boki: t.dzialka.boki.map((b) =>
+      p.drogaOdBoku?.length
+        ? {
+            ...b,
+            sasiedztwo: p.drogaOdBoku.includes(b.id)
+              ? 'droga'
+              : b.sasiedztwo === 'droga'
+                ? 'niezabudowana'
+                : b.sasiedztwo,
+          }
+        : b,
+    ),
+  };
+  return {
+    dzialka,
+    zabudowa: p.zabudowa,
+    ustalenia: p.ustalenia,
+    zalozenia: p.zalozenia,
+    // Gdy plan podaje linię zabudowy, to ona rozstrzyga o odsunięciu od drogi.
+    otoczenie: {
+      budynki: t.osm?.budynki ?? [],
+      drogi: p.ustalenia.liniaZabudowy === undefined ? (t.osm?.drogi ?? []) : [],
+    },
+    szerokosc: t.szerokosc,
+    dlugosc: t.dlugosc,
+    rynek: mieszkaniaWPowiecie(t.ewid[0]?.id),
+  };
+}
+
+/** Dom albo blok postawiony na granicy dwóch działek: wolno, ale najpierw trzeba uporządkować własność. */
+function budynekNaKilkuDzialkach(t: Teren, c: Chlonnosc): string | undefined {
+  if (t.ewid.length < 2) return undefined;
+  for (const b of c.warianty[0]?.bryly ?? []) {
+    const pod = t.ewid.filter(
+      (e) =>
+        pole(
+          przeciecie(
+            [b.rzut],
+            e.obrysy.map((o) => o.map((p) => zPuwg(t.dzialka, p))),
+          ),
+        ) > 1,
+    );
+    if (pod.length > 1)
+      return `Budynek stoi na ${pod.length} działkach naraz (${skrocDzialki(pod.map((e) => e.id))}). To dozwolone, gdy tworzą jedną działkę budowlaną. Jeśli mają osobne księgi wieczyste, przed wnioskiem o pozwolenie połącz je w jedną nieruchomość (${przepis('KW', 'art. 21')}), inaczej od granicy między nimi trzeba zachować odległości jak od sąsiada.`;
+  }
+  return undefined;
+}
+
+/** Rodzaj zabudowy, od którego warto zacząć przy danym symbolu. Bez wartości, gdy symbol o tym nie mówi. */
+export function zabudowaZSymbolu(symbol = ''): Zabudowa | undefined {
+  const s = symbol.replace(/[^A-Za-z/,-]/g, '').toUpperCase();
+  if (/MW/.test(s)) return 'wielorodzinna';
+  if (/MNS/.test(s)) return 'szeregowa';
+  if (/MN|MR|RM|^M(?![UW])/.test(s)) return 'jednorodzinna';
+  if (/UC|UH/.test(s)) return 'handlowa';
+  if (/^U|MU/.test(s)) return /MU/.test(s) ? undefined : 'biurowa';
+  return /^P/.test(s) ? 'magazynowa' : undefined;
+}
+
+/** Odczytane limity w postaci, której potrzebuje silnik. Limit w metrach kwadratowych przeliczamy na udział działki. */
+export function ustaleniaZLimitow(l: OdczytanyLimit[], z: Zabudowa, powierzchnia: number): Ustalenia {
+  const v = Object.fromEntries(l.map((x) => [x.pole, x.wartosc])) as Partial<Record<OdczytanyLimit['pole'], number>>;
+  const zMetrow = v.zabudowaM2 && powierzchnia > 0 ? Math.min(1, v.zabudowaM2 / powierzchnia) : undefined;
+  const zabudowa =
+    zMetrow !== undefined && v.zabudowa !== undefined ? Math.min(zMetrow, v.zabudowa) : (v.zabudowa ?? zMetrow);
+  const u: Ustalenia = {
+    intensywnosc: v.intensywnosc,
+    zabudowa,
+    zielen: v.zielen,
+    wysokosc: v.wysokosc,
+    kondygnacje: v.kondygnacje,
+    minDzialka: v.minDzialka,
+    ...(RODZAJE[z].mieszkalny ? { miejscNaMieszkanie: v.parking } : { miejscNa100m2: v.parking }),
+  };
+  return Object.fromEntries(Object.entries(u).filter(([, x]) => x !== undefined));
+}
+
+/** Limity ze strefy planu ogólnego: przydatne, gdy nie ma planu miejscowego ani decyzji WZ. */
+export function limityZPlanuOgolnego(p: StanPlanistyczny): { ustalenia: Ustalenia; opis: string } | null {
+  const zrodlo = p.pog ?? p.pogProjekt;
+  const s = zrodlo?.strefy[0];
+  if (!s || (s.intensywnosc === undefined && s.wysokosc === undefined && s.zabudowa === undefined)) return null;
+  return {
+    ustalenia: {
+      intensywnosc: s.intensywnosc,
+      wysokosc: s.wysokosc,
+      zabudowa: s.zabudowa,
+      zielen: s.zielen,
+      srodmiejska: zrodlo?.srodmiejska || undefined,
+    },
+    opis: `${p.pog ? 'plan ogólny' : 'projekt planu ogólnego'}, strefa ${s.oznaczenie}`,
+  };
+}
