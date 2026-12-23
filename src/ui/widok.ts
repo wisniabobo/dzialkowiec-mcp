@@ -23,7 +23,7 @@ import { dxfKoncepcji } from '../cad/geodezja.js';
 import { rysunekZeSceny } from '../cad/rysunek.js';
 import type { Scena, ScenaWariantu } from '../render/scena.js';
 import { kolorAci, PodgladCad } from './cad.js';
-import { CIEMNA, JASNA, type ModelWariantu, modelWariantu, otoczenie, type Paleta, zwolnij } from './model.js';
+import { CIEMNA, JASNA, type ModelWariantu, modelWariantu, otoczenie, type Paleta, stojacy, zwolnij } from './model.js';
 
 declare global {
   interface Window {
@@ -68,7 +68,8 @@ class Widok {
   private promienWzroku = new Raycaster();
   private paleta: Paleta = JASNA;
   private obserwator: ResizeObserver;
-  warstwy = { slonce: false, garaz: false };
+  warstwy = { slonce: false, garaz: false, stoi: false };
+  private prawdziwy: Group | null = null;
   godzina = 2.2;
 
   constructor(
@@ -213,6 +214,40 @@ class Widok {
     }
     this.tlo = otoczenie(this.d, p);
     this.s.add(this.tlo);
+    if (!this.d.stoi) return;
+    if (this.prawdziwy) {
+      this.s.remove(this.prawdziwy);
+      zwolnij(this.prawdziwy);
+    }
+    this.prawdziwy = stojacy(this.d.stoi, p);
+    this.prawdziwy.visible = this.warstwy.stoi;
+    this.s.add(this.prawdziwy);
+  }
+
+  /** Powolny obrót na stronie z przykładami. Kończy go pierwszy ruch użytkownika. */
+  obracaj() {
+    let widoczny = true;
+    let trwa = true;
+    new IntersectionObserver(([e]) => {
+      const byl = widoczny;
+      widoczny = !!e?.isIntersecting;
+      if (trwa && widoczny && !byl) requestAnimationFrame(krok);
+    }).observe(this.el);
+    let poprzednio = 0;
+    const krok = (t: number) => {
+      if (!trwa || !widoczny || !this.r.domElement.isConnected) return;
+      const dt = Math.min(60, t - poprzednio);
+      poprzednio = t;
+      const v = this.kamera.position.clone().sub(this.ster.target);
+      this.kamera.position.copy(this.ster.target).add(v.applyAxisAngle(new Vector3(0, 1, 0), dt * 0.00012));
+      this.ster.update();
+      this.odswiez();
+      requestAnimationFrame(krok);
+    };
+    this.ster.addEventListener('start', () => {
+      trwa = false;
+    });
+    requestAnimationFrame(krok);
   }
 
   wariant(w: ScenaWariantu) {
@@ -248,6 +283,7 @@ class Widok {
     if (!this.m) return;
     this.m.slonce.visible = this.warstwy.slonce;
     this.m.garaz.visible = this.warstwy.garaz;
+    if (this.prawdziwy) this.prawdziwy.visible = this.warstwy.stoi;
     // Garaż leży pod ziemią, więc przy jego podglądzie teren robi się przezroczysty.
     const g = this.warstwy.garaz;
     this.ziemia.visible = !g;
@@ -342,7 +378,10 @@ function pokaz(d: Scena) {
     arkusz.innerHTML = `<header class="glowka"><h1>${esc(d.tytul)}</h1><span>${esc(d.miejsce)}</span></header><p class="stan">Na tej działce nie mieści się żaden budynek przy podanych limitach.<br>${esc(d.uwagi.join(' '))}</p><footer class="stopka"><strong>${esc(d.zastrzezenie)}</strong></footer>`;
     return;
   }
-  const pelnyEkran = app?.getHostContext()?.availableDisplayModes?.includes('fullscreen');
+  // Poza rozmową (raport, strona z przykładami) pełny ekran daje sama przeglądarka.
+  const pelnyEkran = app
+    ? app.getHostContext()?.availableDisplayModes?.includes('fullscreen')
+    : document.fullscreenEnabled;
   arkusz.innerHTML = `
 <header class="glowka"><h1>${esc(d.tytul)}</h1><span>${esc(d.miejsce)}, ${pl(d.powierzchnia)} m²</span>${pelnyEkran ? '<button class="przycisk" id="ekran">Pełny ekran</button>' : ''}</header>
 <div class="warianty" role="tablist" aria-label="Warianty zabudowy">${d.warianty
@@ -354,7 +393,7 @@ function pokaz(d: Scena) {
 <div class="scena" id="scena">
   <div class="narzedzia">
     <button class="przycisk" data-widok="3d" aria-pressed="true">3D</button><button class="przycisk" data-widok="rzut" aria-pressed="false">Z góry</button><button class="przycisk" data-widok="cad" aria-pressed="false">Rysunek CAD</button>
-    <button class="przycisk" data-warstwa="slonce" aria-pressed="false">Słońce w oknach</button><button class="przycisk" data-warstwa="garaz" aria-pressed="false" hidden>Garaż</button>
+    <button class="przycisk" data-warstwa="slonce" aria-pressed="false">Słońce w oknach</button><button class="przycisk" data-warstwa="garaz" aria-pressed="false" hidden>Garaż</button>${d.stoi ? '<button class="przycisk" data-warstwa="stoi" aria-pressed="false">Co naprawdę stoi</button>' : ''}
   </div>
   <div class="plansza" id="plansza" hidden></div>
   <svg class="roza" viewBox="0 0 34 44" aria-label="Kierunek północy"><g id="roza" style="transform-origin:17px 20px"><path d="M17 3l6 26-6-4-6 4z"/></g><text x="17" y="43">N</text></svg>
@@ -397,7 +436,7 @@ function pokaz(d: Scena) {
   arkusz.querySelectorAll<HTMLButtonElement>('[data-warstwa]').forEach((b) => {
     b.onclick = () => {
       if (!widok) return;
-      const k = b.dataset.warstwa as 'slonce' | 'garaz';
+      const k = b.dataset.warstwa as keyof Widok['warstwy'];
       widok.warstwy[k] = !widok.warstwy[k];
       b.setAttribute('aria-pressed', String(widok.warstwy[k]));
       widok.pokazWarstwy();
@@ -406,7 +445,14 @@ function pokaz(d: Scena) {
   const s = document.getElementById('slonce') as HTMLInputElement;
   s.oninput = () => godzina(Number(s.value));
   const ekran = document.getElementById('ekran');
-  if (ekran) ekran.onclick = () => void app?.requestDisplayMode({ mode: 'fullscreen' });
+  if (ekran)
+    ekran.onclick = () => {
+      if (app) void app.requestDisplayMode({ mode: 'fullscreen' });
+      else if (document.fullscreenElement) void document.exitFullscreen();
+      else void document.documentElement.requestFullscreen();
+    };
+  const spokojnie = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (location.hash === '#obrot' && !spokojnie) widok?.obracaj();
   obslugaLimitow();
 }
 

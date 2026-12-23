@@ -44,8 +44,13 @@ export const OSZCZEDNY = {
   przegrody: 0.055,
 } as const;
 
-/** Zmierzony błąd modelu na próbce prawdziwych bloków; pilnuje go test/kalibracja.test.ts. */
+/** Zmierzony błąd samego modelu powierzchni na próbce prawdziwych bloków; pilnuje go test/kalibracja.test.ts. */
 export const DOKLADNOSC = { budynkow: 3000, typowyBlad: 0.07, dwieTrzecie: 0.12 } as const;
+/**
+ * Błąd całego wyniku: działka i limity na wejściu, układ i PUM na wyjściu, obok tego, co na niej stoi.
+ * Pomiar: npm run porownanie, wszystkie działki w nauka/porownanie.csv.
+ */
+export const DOKLADNOSC_CALOSCI = { dzialek: 163, typowyBlad: 0.1, dwieTrzecie: 0.16 } as const;
 export const DOKLADNOSC_DOMOW = { budynkow: 2000, typowyBlad: 0.09, dwieTrzecie: 0.14 } as const;
 
 const PUSTE: Powierzchnie = {

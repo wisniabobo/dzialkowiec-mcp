@@ -304,6 +304,19 @@ function bramy(hala: Linia, plac: Linia): Egzemplarz[] {
   return wynik;
 }
 
+/** Prawdziwy budynek nałożony na koncepcję: przejrzysta czerwona bryła z wyraźnymi krawędziami. */
+export function stojacy(b: NonNullable<Scena['stoi']>, k: Paleta): Group {
+  const g = new Group();
+  const m = new MeshLambertMaterial({ color: k.czerwien, transparent: true, opacity: 0.22, depthWrite: false });
+  const kreska = new LineBasicMaterial({ color: k.czerwien });
+  for (const q of b) {
+    const x = bryla(q.r, q.h, m);
+    x.castShadow = false;
+    g.add(x, new LineSegments(new EdgesGeometry(x.geometry, 20), kreska));
+  }
+  return g;
+}
+
 export interface ModelWariantu {
   grupa: Group;
   /** Bryły budynków: za nimi chowają się podpisy boków. */

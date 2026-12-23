@@ -70,6 +70,8 @@ export interface Scena {
   dzwignie: { zmiana: string; pum: number }[];
   uwagi: string[];
   warianty: ScenaWariantu[];
+  /** Budynek, który naprawdę stoi na działce; tylko w przykładach porównawczych. */
+  stoi?: { r: Linia; n: number; h: number }[];
   zastrzezenie: string;
   /** Zmierzona dokładność modelu, jednym zdaniem. */
   dokladnosc: string;

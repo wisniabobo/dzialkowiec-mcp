@@ -1,6 +1,7 @@
 import { type Dzialka, ksztalt, type Sasiedztwo } from '../geo/dzialka.js';
 import {
   type Obszar,
+  obrocObszar,
   obwod,
   odleglosc,
   odlegloscObszarow,
@@ -8,7 +9,9 @@ import {
   type Pierscien,
   type Punkt,
   pole,
+  prostokat,
   przeciecie,
+  ramkaObszaru,
   roznica,
   suma,
   zaokr,
@@ -294,8 +297,15 @@ function rzutDomu(powierzchnia: number, n: number): [number, number] {
   return [Math.round((rzut / glebokosc) * 10) / 10, Math.round(glebokosc * 10) / 10];
 }
 
+/** O ile odsunąć szeregi od jednego boku, żeby obok nich zmieściła się droga wewnętrzna (reszta to pas przy granicy) [m]. */
+const ALEJA = 3.5;
+/** Od takiego terenu domy stoją w kilku rzędach i potrzebują wspólnej drogi [m²]. */
+const TEREN_Z_ALEJA = 2500;
+
 interface Uklad {
   skrzydla: Skrzydlo[];
+  /** Układ domów z miejscem na drogę wewnętrzną wzdłuż jednego boku. */
+  aleja?: boolean;
   /** Czy układ zachowuje odległości z § 12 od sąsiednich budynków. */
   ostrozny: boolean;
 }
@@ -339,6 +349,16 @@ function rzutyDomow(z: ZapytanieChlonnosci, n: number): [number, number][] {
     return (cel ? [m2] : [m2, 0.8 * m2]).map((v) => rzutDomu(v, n));
   }
   return RZUTY_DOMOW[z.zabudowa] ?? [];
+}
+
+/** Obszar węższy z jednego końca rzędów: tędy pobiegnie droga, która łączy je z ulicą. */
+function zAleja(o: Obszar, kat: number, strona: number): Obszar {
+  if (!strona) return o;
+  const q = obrocObszar(o, -kat);
+  const b = ramkaObszaru(q);
+  const pas =
+    strona > 0 ? prostokat(b.minX, b.minY, b.maxX - ALEJA, b.maxY) : prostokat(b.minX + ALEJA, b.minY, b.maxX, b.maxY);
+  return obrocObszar(przeciecie(q, [pas]), kat);
 }
 
 /** Wszystkie sensowne układy dla danej liczby kondygnacji, zanim zadziałają limity planu. */
@@ -428,47 +448,49 @@ function generujUklady(z: ZapytanieChlonnosci, n: number, wysokosc: number, maks
         }));
   // Na małej działce różne odstępy dają ten sam pojedynczy budynek, więc powtórki odrzucamy.
   const widziane = new Set<string>();
-  const dodaj = (skrzydla: Skrzydlo[], ostrozny: boolean) => {
+  const dodaj = (skrzydla: Skrzydlo[], ostrozny: boolean, aleja = false) => {
     const klucz = skrzydla
       .map((s) => [s.x, s.y, s.dlugosc].map((v) => Math.round(v * 2)).join() + Math.round(s.kat * 90) + s.glebokosc)
       .join('|');
     if (widziane.has(klucz)) return;
     widziane.add(klucz);
-    wynik.push({ skrzydla, ostrozny });
+    wynik.push({ skrzydla, ostrozny, aleja });
     // To samo trzymane z drugiego końca: po skróceniu wolny teren zostaje po innej stronie.
-    wynik.push({ skrzydla: skrzydla.map((q) => ({ ...q, kotwica: 1 as const })), ostrozny });
+    wynik.push({ skrzydla: skrzydla.map((q) => ({ ...q, kotwica: 1 as const })), ostrozny, aleja });
   };
   for (const [i, obszar] of obszary.entries()) {
     const ostrozny = strefySasiadow.length > 0 && i === 0 && obszary.length === 2;
     const strefy = slepeSzczyty?.map((o) => (ostrozny ? roznica(o, swiatloSasiadow) : o));
     for (const t of typy) {
-      for (const [nr, kat] of katy.entries()) {
-        const krok = Math.max(1.5, (t.glebokosc + t.odstep) / 10);
-        const kandydaci: { s: Skrzydlo[]; p: number }[] = [];
-        for (let przesuniecie = 0.01; przesuniecie < t.glebokosc + t.odstep; przesuniecie += krok) {
-          const s = paski(strefy?.[nr] ?? obszar, {
-            kat,
-            glebokosc: t.glebokosc,
-            odstep: t.odstep,
-            odstepSzczytow: t.szczyt,
-            minDlugosc: t.min,
-            maxDlugosc: t.max,
-            modul: t.modul,
-            przesuniecie,
-            kotwica: 0,
+      for (const [nr, kat] of katy.entries())
+        for (const aleja of !rodzaj.ciagly && z.dzialka.powierzchnia > TEREN_Z_ALEJA ? [0, 1, -1] : [0]) {
+          const strefa = zAleja(strefy?.[nr] ?? obszar, kat, aleja);
+          const krok = Math.max(1.5, (t.glebokosc + t.odstep) / 10);
+          const kandydaci: { s: Skrzydlo[]; p: number }[] = [];
+          for (let przesuniecie = 0.01; przesuniecie < t.glebokosc + t.odstep; przesuniecie += krok) {
+            const s = paski(strefa, {
+              kat,
+              glebokosc: t.glebokosc,
+              odstep: t.odstep,
+              odstepSzczytow: t.szczyt,
+              minDlugosc: t.min,
+              maxDlugosc: t.max,
+              modul: t.modul,
+              przesuniecie,
+              kotwica: 0,
 
-            plac: t.plac,
-          });
-          if (s.length) kandydaci.push({ s, p: s.reduce((a, q) => a + q.dlugosc * q.glebokosc, 0) });
+              plac: t.plac,
+            });
+            if (s.length) kandydaci.push({ s, p: s.reduce((a, q) => a + q.dlugosc * q.glebokosc, 0) });
+          }
+          kandydaci.sort((a, b) => b.p - a.p);
+          // Domy mieszczą się zwykle w wielu miejscach tak samo dobrze, więc bierzemy położenia rozłożone równo.
+          const rowne = rodzaj.ciagly ? [] : kandydaci.filter((k) => k.p > (kandydaci[0]?.p ?? 0) * 0.98);
+          const wybrane = rodzaj.ciagly
+            ? kandydaci.slice(0, 2)
+            : [0, 0.34, 0.67, 1].map((u) => rowne[Math.round(u * (rowne.length - 1))]).filter((k) => k !== undefined);
+          for (const k of new Set(wybrane)) dodaj(k.s, ostrozny, aleja !== 0);
         }
-        kandydaci.sort((a, b) => b.p - a.p);
-        // Domy mieszczą się zwykle w wielu miejscach tak samo dobrze, więc bierzemy położenia rozłożone równo.
-        const rowne = rodzaj.ciagly ? [] : kandydaci.filter((k) => k.p > (kandydaci[0]?.p ?? 0) * 0.98);
-        const wybrane = rodzaj.ciagly
-          ? kandydaci.slice(0, 2)
-          : [0, 0.34, 0.67, 1].map((u) => rowne[Math.round(u * (rowne.length - 1))]).filter((k) => k !== undefined);
-        for (const k of new Set(wybrane)) dodaj(k.s, ostrozny);
-      }
       if (wielorodzinny && t.glebokosc < 20 && t.odstep === minOdstep)
         wynik.push(...ukladyObrzezne(obszar, t.glebokosc, t.odstep).map((skrzydla) => ({ skrzydla, ostrozny })));
     }
@@ -479,6 +501,7 @@ function generujUklady(z: ZapytanieChlonnosci, n: number, wysokosc: number, maks
 interface Kandydat {
   uklad: Skrzydlo[];
   ostrozny: boolean;
+  aleja?: boolean;
   stan: Stan;
   ogranicza: Ograniczenie | null;
   parkowanie: Parkowanie;
@@ -500,6 +523,7 @@ function kandydaci(uklady: Uklady, l: Limity, pr: Program, parkowanie: Parkowani
         wynik.push({
           uklad: uklad.skrzydla,
           ostrozny: uklad.ostrozny,
+          aleja: uklad.aleja,
           ...w,
           parkowanie,
           dzialka: pr.zabudowa === 'wielorodzinna' ? l.powierzchniaDzialki : 0,
@@ -1008,6 +1032,9 @@ function policzDzwignie(uklady: Uklady, x: Kontekst, baza: Kandydat, dolicz: (n:
   return wynik.sort((a, b) => b.pum - a.pum).slice(0, 4);
 }
 
+const SZACOWANE_WYSOKOSCI =
+  'Wysokości części sąsiednich budynków są szacowane, więc cień i przesłanianie to przybliżenie.';
+
 /** Odsunięcie od drogi próbowane, gdy przy zwykłych 5 m nic się nie mieści [m]. */
 const BLIZEJ_DROGI = 2;
 
@@ -1031,7 +1058,10 @@ export function policzChlonnosc(z: ZapytanieChlonnosci): Chlonnosc {
         ],
       };
   }
-  return w.warianty.length ? w : { ...w, uwagi: [...w.uwagi, dlaczegoNic(z, powody), ...coSieZmiesci(z)] };
+  if (w.warianty.length) return w;
+  // Gdy nie ma czego rysować, najpierw powód, a uwaga o cieniu sąsiadów traci sens.
+  const reszta = w.uwagi.filter((u) => u !== SZACOWANE_WYSOKOSCI);
+  return { ...w, uwagi: [dlaczegoNic(z, powody), ...coSieZmiesci(z), ...reszta] };
 }
 
 /** Szerokość najszerszego miejsca [m]: dwa razy tyle, o ile da się je zwęzić z każdej strony. */
@@ -1078,7 +1108,9 @@ function coSieZmiesci(z: ZapytanieChlonnosci): string[] {
   );
   const mieszczaSie = inne.flatMap((zabudowa) => {
     const w = policz({ ...z, zabudowa, zalozenia: { ileDomow: z.zalozenia?.ileDomow, maksymalny: false } }).warianty[0];
-    return w ? [`${RODZAJE[zabudowa].budynek} (${pl(uzytkowa(w.powierzchnie))} m² powierzchni użytkowej)`] : [];
+    if (!w) return [];
+    const ile = w.mieszkania > 1 && czyDomy(zabudowa) ? `${w.mieszkania} dom., razem ` : '';
+    return [`${RODZAJE[zabudowa].budynek} (${ile}${pl(uzytkowa(w.powierzchnie))} m² powierzchni użytkowej)`];
   });
   return [
     mieszczaSie.length
@@ -1135,7 +1167,18 @@ function policz(z: ZapytanieChlonnosci): Chlonnosc & { powody: Set<string> } {
     const pelne = new Set<string>();
     // Na wielu hektarach każdy rysunek trwa dłużej, a układy różnią się coraz mniej.
     const ile = limity.powierzchniaDzialki > 20_000 ? 5 : wielorodzinna ? 9 : 16;
-    for (const k of roznorodne(lista, ile)) {
+    // Układy z drogą wewnętrzną mają mniej domów, więc bez osobnego miejsca przegrałyby z tymi, które zastawiają dojazd.
+    const kolejka = lista.some((k) => k.aleja)
+      ? [false, true]
+          .flatMap((aleja) =>
+            roznorodne(
+              lista.filter((k) => !!k.aleja === aleja),
+              ile,
+            ),
+          )
+          .sort((a, b) => wartoscSzybka(b) - wartoscSzybka(a))
+      : roznorodne(lista, ile);
+    for (const k of kolejka) {
       // Rysunek terenu i słońce mogą wynik tylko obniżyć, więc słabszych kandydatów nie trzeba już liczyć.
       if (naj && wartoscSzybka(k) <= naj.ocena) continue;
       if (pelne.has(rodzajUkladu(k))) continue;
@@ -1175,8 +1218,7 @@ function policz(z: ZapytanieChlonnosci): Chlonnosc & { powody: Set<string> } {
   const warunki = warunkiObszaru(z, n);
   if (!z.dzialka.boki.some((b) => b.sasiedztwo === 'droga'))
     uwagi.push('Nie rozpoznano boku od strony drogi. Wjazd narysowano od boku A; wskaż właściwy bok, jeśli jest inny.');
-  if (z.otoczenie.budynki.some((b) => b.wysokoscZ === 'szacunek'))
-    uwagi.push('Wysokości części sąsiednich budynków są szacowane, więc cień i przesłanianie to przybliżenie.');
+  if (z.otoczenie.budynki.some((b) => b.wysokoscZ === 'szacunek')) uwagi.push(SZACOWANE_WYSOKOSCI);
 
   return {
     dzialka: z.dzialka,

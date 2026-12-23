@@ -625,6 +625,8 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
 
   let naziemne = 0;
   const bezPodjazdu: number[] = [];
+  /** Do których domów należy grupa miejsc: gdy nie da się do niej dojechać, te domy też odpadają. */
+  const przyDomu = new Map<GrupaMiejsc, number>();
   if (rodzaj.ciagly) {
     if (najpierwPlac) {
       postawPlac();
@@ -649,6 +651,12 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
       else braki.push('miejsce rekreacyjne (6 m od okien i drogi)');
     }
   } else {
+    const dodaj = (grupa: GrupaMiejsc, numer: number) => {
+      parkingi.push(grupa);
+      przyDomu.set(grupa, numer);
+      for (const s of grupa.stanowiska) zaznacz(zajete, s, 0, 1);
+      naziemne += grupa.stanowiska.length;
+    };
     // Domy: dwa miejsca przed każdym, prosto z jezdni wzdłuż szeregu (§ 16 ust. 6).
     for (const [numer, b] of d.bryly.entries()) {
       const r = ramkaObszaru(R([b.rzut]));
@@ -677,9 +685,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
       const q = ocena(gorny) >= ocena(dolny) ? gorny : dolny;
       const mieszcza = q.stanowiska.filter((s) => pole(bez(przeciecie([s], dzialka), budynki)) > 12.4);
       if (mieszcza.length) {
-        parkingi.push({ ...q, stanowiska: mieszcza });
-        for (const s of mieszcza) zaznacz(zajete, s, 0, 1);
-        naziemne += mieszcza.length;
+        dodaj({ ...q, stanowiska: mieszcza }, numer);
       } else {
         // Dom blisko drogi: podjazd 5 × 5 m przed nim albo obok. Od okien własnego domu odległości nie trzeba,
         // a od granicy wystarczy żywopłot (§ 16 ust. 6 i 7).
@@ -709,9 +715,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
                     ? prostokat(q.minX + k * S.dlugosc, q.minY, q.minX + (k + 1) * S.dlugosc, q.minY + S.szerokosc)
                     : prostokat(q.minX, q.minY + k * S.dlugosc, q.minX + S.szerokosc, q.minY + (k + 1) * S.dlugosc),
                 );
-          parkingi.push({ stanowiska, manewrowa: podjazd });
-          for (const s of stanowiska) zaznacz(zajete, s, 0, 1);
-          naziemne += 2;
+          dodaj({ stanowiska, manewrowa: podjazd }, numer);
         } else bezPodjazdu.push(numer);
       }
     }
@@ -735,6 +739,8 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
       if (t.grupa) {
         parkingi.splice(parkingi.indexOf(t.grupa), 1);
         naziemne -= t.grupa.stanowiska.length;
+        const dom = przyDomu.get(t.grupa);
+        if (dom !== undefined && !bezPodjazdu.includes(dom)) bezPodjazdu.push(dom);
       }
       continue;
     }

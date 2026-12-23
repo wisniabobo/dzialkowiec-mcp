@@ -5,7 +5,7 @@ import type { PlanOgolny, StanPlanistyczny, StrefaPog } from '../data/plany.js';
 import type { Transakcja } from '../data/transakcje.js';
 import { POZA_ZASIEGIEM, type Zagrozenie } from '../data/zagrozenia.js';
 import type { PrzedzialCeny } from '../engine/cena.js';
-import { DOKLADNOSC, DOKLADNOSC_DOMOW, uzytkowa } from '../engine/pum.js';
+import { DOKLADNOSC_CALOSCI, DOKLADNOSC_DOMOW, uzytkowa } from '../engine/pum.js';
 import { czyDomy, czyUzytkowa, RODZAJE } from '../engine/rodzaje.js';
 import type { Wariant, Zabudowa } from '../engine/typy.js';
 import { czasPozwolenia, WZORCE } from '../engine/wzorce.js';
@@ -169,7 +169,8 @@ export function opisZagrozen(z: Zagrozenie[], pelny = false): string {
 }
 export const nieSprawdzone = () => `Tego narzędzie nie sprawdza: ${POZA_ZASIEGIEM.join('; ')}.`;
 
-export function opisWariantu(w: Wariant, zabudowa: Zabudowa): string {
+/** `powiedziane` zbiera uwagi z poprzednich wariantów, żeby nie powtarzać tych samych zdań. */
+export function opisWariantu(w: Wariant, zabudowa: Zabudowa, powiedziane = new Set<string>()): string {
   const p = w.powierzchnie;
   const b = w.bryly[0];
   const rodzaj = RODZAJE[zabudowa];
@@ -181,13 +182,17 @@ export function opisWariantu(w: Wariant, zabudowa: Zabudowa): string {
   const glowna = rodzaj.mieszkalny ? p.pum : p.uslugi;
   const s = w.stanowiska;
   const zle = w.kontrole.filter((k) => k.status === 'niespełnione');
-  const uwagi = w.kontrole.filter((k) => k.status === 'uwaga');
+  const uwagi = w.kontrole
+    .filter((k) => k.status === 'uwaga')
+    .map((k) => `${k.nazwa.toLowerCase()}: ${k.opis}`)
+    .filter((u) => !powiedziane.has(u));
+  for (const u of uwagi) powiedziane.add(u);
   return linie(
     `${w.id} ${w.nazwa}: ${rodzaj.powierzchnia} ${pl(glowna)} m²${p.pum && p.uslugi ? ` + usługi ${pl(p.uslugi)} m²` : ''}${lokale}; ${w.bryly.length} bud. po ${b?.kondygnacje} kond. (${pl(b?.wysokosc ?? 0, 1)} m)`,
     `  Powierzchnia całkowita ${pl(p.calkowita)} m² (z tego ${proc(uzytkowa(p) / p.calkowita)} użytkowej), zabudowa ${proc(w.udzialZabudowy)}, intensywność ${pl(w.intensywnosc, 2)}, zieleń ${proc(w.zielen)}, parking ${s.podziemne ? `${s.podziemne} w garażu (${w.teren.garaz?.poziomy ?? 1} poz.)` : `${s.naziemne} na terenie`}`,
     `  Ogranicza: ${w.ogranicza}`,
     zle.length > 0 && `  NIEZGODNE: ${zle.map((k) => `${k.nazwa}: ${k.opis} (${k.podstawa})`).join('; ')}`,
-    uwagi.length > 0 && `  Uwaga: ${uwagi.map((k) => `${k.nazwa.toLowerCase()}: ${k.opis}`).join('; ')}`,
+    uwagi.length > 0 && `  Uwaga: ${uwagi.join('; ')}`,
     !!w.chwyty?.length && `  Jak: ${(w.chwyty ?? []).map((c) => `${c.co} [${c.podstawa}; ${c.haczyk}]`).join('; ')}`,
   );
 }
@@ -198,7 +203,7 @@ export const dokladnosc = (zabudowa: Zabudowa): string =>
     ? `Powierzchnia najmu: model daje tyle z metra budynku, ile środkowa połowa z ${pl(WZORCE.uzytkowe[zabudowa as 'biurowa'].sztuk)} polskich budynków tego rodzaju. Błędu dla konkretnego projektu nie zmierzono.`
     : zabudowa !== 'wielorodzinna'
       ? `Dokładność: na ${pl(DOKLADNOSC_DOMOW.budynkow)} nowych polskich domów model myli się zwykle o ${proc(DOKLADNOSC_DOMOW.typowyBlad)}, a w 2 na 3 przypadki o mniej niż ${proc(DOKLADNOSC_DOMOW.dwieTrzecie)}.`
-      : `Dokładność PUM: na ${pl(DOKLADNOSC.budynkow)} prawdziwych polskich bloków model myli się zwykle o ${proc(DOKLADNOSC.typowyBlad)}, a w 2 na 3 przypadki o mniej niż ${proc(DOKLADNOSC.dwieTrzecie)}.`;
+      : `Dokładność: na ${DOKLADNOSC_CALOSCI.dzialek} działkach, na których stoją prawdziwe bloki, wynik różnił się od zbudowanego PUM zwykle o ${proc(DOKLADNOSC_CALOSCI.typowyBlad)}, a w 2 na 3 przypadki najwyżej o ${proc(DOKLADNOSC_CALOSCI.dwieTrzecie)}.`;
 
 /** Z rejestru GUNB: ile czeka się na pozwolenie w powiecie działki. */
 export function opisCzasuPozwolenia(idDzialki: string | undefined): string {
@@ -210,10 +215,11 @@ export function opisCzasuPozwolenia(idDzialki: string | undefined): string {
 
 export function opisChlonnosci(a: Analiza): string {
   const c = a.wynik;
+  const powiedziane = new Set<string>();
   return linie(
     `Chłonność, zabudowa ${c.zabudowa}, teren ${pl(c.dzialka.powierzchnia)} m² [analiza ${a.id}]`,
     `Limity: ${c.parametry.map((p) => `${p.nazwa.toLowerCase()} ${p.tekst}${p.pochodzenie === 'założenie' ? ' [założenie]' : ''}`).join('; ')}${a.zrodloLimitow ? ` (źródło: ${a.zrodloLimitow})` : ''}`,
-    ...c.warianty.map((w) => opisWariantu(w, c.zabudowa)),
+    ...c.warianty.map((w) => opisWariantu(w, c.zabudowa, powiedziane)),
     c.dzwignie.length > 0 &&
       `Co dałoby więcej powierzchni: ${c.dzwignie.map((d) => `${d.zmiana}: +${pl(d.pum)} m²`).join('; ')}`,
     c.uwagi.length > 0 && `Zastrzeżenia: ${c.uwagi.join(' ')}`,
