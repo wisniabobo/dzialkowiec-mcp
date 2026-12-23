@@ -299,6 +299,48 @@ function zUchwaly() {
       inne: l.inne?.map(slowem).join(', '),
     };
   }
+  pokazOdczyt();
+}
+
+const NAZWY: Record<PoleLimitu, [string, (v: number) => string]> = {
+  intensywnosc: ['Intensywność', (v) => `do ${pl(v, 3)}`],
+  zabudowa: ['Powierzchnia zabudowy', (v) => `do ${pl(v * 100, 1)}%`],
+  zabudowaM2: ['Powierzchnia zabudowy', (v) => `do ${pl(v)} m²`],
+  zielen: ['Zieleń', (v) => `od ${pl(v * 100, 1)}%`],
+  wysokosc: ['Wysokość', (v) => `do ${pl(v, 1)} m`],
+  kondygnacje: ['Kondygnacje', (v) => `do ${pl(v)}`],
+  parking: ['Miejsca parkingowe', (v) => pl(v, 2)],
+  minDzialka: ['Działka na dom', (v) => `od ${pl(v)} m²`],
+};
+/** Każda odczytana liczba obok zdania, z którego pochodzi. Sprawdzenie ma trwać pół minuty, a nie pół godziny. */
+function pokazOdczyt() {
+  const miejsce = document.getElementById('odczyt');
+  if (!miejsce || b.limity?.stan !== 'jest') return;
+  const o = b.limity.odczyty[b.zabudowa];
+  const wiersz = (l: OdczytanyLimit, strefa = false) =>
+    el(
+      'li',
+      strefa || l.inne ? { class: 'uwaga' } : {},
+      el('b', {}, `${NAZWY[l.pole][0]}: ${NAZWY[l.pole][1](l.wartosc)}`),
+      strefa ? el('span', {}, ' tylko w strefie z rysunku planu') : '',
+      l.inne ? el('span', {}, ` w tekście jest też: ${l.inne.map(NAZWY[l.pole][1]).join(', ')}`) : '',
+      el('q', {}, l.cytat),
+    );
+  miejsce.replaceChildren(
+    ...(o?.zakaz ? [el('p', { class: 'ostrzezenie' }, 'Uchwała zakazuje tu budynków: ', el('q', {}, o.zakaz))] : []),
+    ...(o?.limity.length || o?.wStrefie.length
+      ? [
+          el('p', {}, 'Limity odczytał program. Porównaj każdą liczbę ze zdaniem uchwały pod nią; złą popraw niżej.'),
+          el('ul', { class: 'odczyt' }, ...o.limity.map((l) => wiersz(l)), ...o.wStrefie.map((l) => wiersz(l, true))),
+        ]
+      : [
+          el(
+            'p',
+            { class: 'ostrzezenie' },
+            'Z zapisów tego terenu program nie odczytał żadnego limitu. Otwórz je i wpisz limity niżej.',
+          ),
+        ]),
+  );
 }
 
 function pokazLimity(c: LimityDlaStrony) {
@@ -306,16 +348,9 @@ function pokazLimity(c: LimityDlaStrony) {
   const miejsce = id('uchwala');
   krok('limity', c.stan === 'jest' ? 'jest' : 'brak');
   if (c.stan === 'jest') {
-    const strefy = b.limity.stan === 'jest' ? (b.limity.odczyty[b.zabudowa]?.wStrefie ?? []) : [];
     miejsce.replaceChildren(
-      el(
-        'p',
-        {},
-        'Uchwała: ',
-        link(c.url, `zapisy dla terenu ${c.symbol}`),
-        '. Limity odczytał program, więc porównaj je z tekstem.',
-      ),
-      ...strefy.map((l) => el('p', { class: 'ostrzezenie' }, `Ostrzejszy limit w strefie z rysunku planu: ${l.cytat}`)),
+      el('p', {}, 'Uchwała: ', link(c.url, `zapisy dla terenu ${c.symbol}`), '.'),
+      el('div', { id: 'odczyt' }),
       (c.nowsze.length > 0 &&
         el(
           'p',

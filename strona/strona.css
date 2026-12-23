@@ -660,6 +660,34 @@ pre button {
   padding: 12px 0;
   margin: 4px 0 12px;
 }
+.odczyt {
+  list-style: none;
+  padding: 0;
+  margin: 4px 0 14px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  gap: 0 34px;
+}
+.odczyt li {
+  border-top: 1px solid var(--linia);
+  padding: 9px 0 11px;
+}
+.odczyt b {
+  font-weight: 600;
+}
+.odczyt .uwaga {
+  border-top: 3px solid var(--czerwien);
+}
+.odczyt span {
+  color: var(--czerwien);
+  font-size: 15px;
+}
+.odczyt q {
+  display: block;
+  font-size: 15px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
 .kreator {
   display: grid;
   grid-template-columns: 262px minmax(0, 1fr);
