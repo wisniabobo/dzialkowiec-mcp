@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { serveStdio } from '@modelcontextprotocol/server/stdio';
 import { KONFIG } from './config.js';
 import { utworzSerwer } from './server.js';
@@ -33,6 +33,8 @@ Opis: https://github.com/wisniabobo/dzialkowiec-mcp`);
   const katalog = KONFIG.katalog || join(homedir(), 'Dzialkowiec');
   serveStdio(() =>
     utworzSerwer({
+      wczytajPlik: (sciezka) =>
+        readFile(sciezka.startsWith('file:') ? fileURLToPath(sciezka) : sciezka.replace(/^~(?=\/)/, homedir())),
       zapisz: async (nazwa, pliki) => {
         const cel = join(katalog, nazwa);
         await mkdir(cel, { recursive: true });

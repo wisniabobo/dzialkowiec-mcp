@@ -51,6 +51,8 @@ export interface Scena {
   tytul: string;
   miejsce: string;
   powierzchnia: number;
+  /** Położenie zera sceny w PUWG 1992 [m]; dzięki niemu rysunek CAD trafia w swoje miejsce w Polsce. */
+  poczatek: XY;
   /** Położenie geograficzne [°], z niego widok liczy słońce i godzinę zegarową. */
   szerokosc: number;
   dlugosc: number;
@@ -142,6 +144,7 @@ export function zbudujScene(a: Analiza, podpis = zastrzezenie()): Scena {
     tytul: t.nazwa,
     miejsce: e ? `${e.gmina}, obręb ${e.obreb}` : '',
     powierzchnia: Math.round(c.dzialka.powierzchnia),
+    poczatek: [c.dzialka.poczatek.x, c.dzialka.poczatek.y],
     szerokosc: t.szerokosc,
     dlugosc: t.dlugosc,
     zbieznosc: (((t.dlugosc - 19) * Math.PI) / 180) * Math.sin((t.szerokosc * Math.PI) / 180),

@@ -71,6 +71,7 @@ async function zajmij(serwer: string): Promise<() => void> {
   };
 }
 
+const ZERWANE = /UND_ERR_SOCKET|ECONNRESET|EPIPE/;
 const oczekujace = new Map<string, Promise<Odpowiedz>>();
 
 export function pobierz(url: string, o: OpcjePobrania): Promise<Odpowiedz> {
@@ -94,8 +95,9 @@ async function pobierzTeraz(url: string, o: OpcjePobrania): Promise<Odpowiedz> {
   const limit = o.limitCzasu ?? KONFIG.limitCzasu;
   const proby = o.proby ?? 2;
   let ostatni: BladZrodla | null = null;
-  for (let i = 0; i < proby; i++) {
-    if (i > 0) await new Promise((r) => setTimeout(r, (o.przerwa ?? 350) * 3 ** (i - 1)));
+  let zerwane = 0;
+  for (let i = 0; i < proby + zerwane; i++) {
+    if (i > 0) await new Promise((r) => setTimeout(r, (o.przerwa ?? 350) * 3 ** Math.min(1, i - 1)));
     const zwolnij = await zajmij(serwer);
     try {
       const r = await fetch(url, {
@@ -113,6 +115,9 @@ async function pobierzTeraz(url: string, o: OpcjePobrania): Promise<Odpowiedz> {
       return { dane: await czytaj(r, o), typ: r.headers.get('content-type') ?? '', url: r.url || url };
     } catch (e) {
       if (e instanceof BladZrodla && (e.status ?? 500) < 500 && e.status !== 429) throw e;
+      // Serwery geoportalu potrafią zerwać co któreś połączenie bez odpowiedzi. Następne zwykle przechodzi,
+      // więc takie próby nie liczą się do limitu (najwyżej trzy).
+      if (ZERWANE.test(String((e as { cause?: { code?: string } }).cause?.code)) && zerwane < 3) zerwane++;
       ostatni =
         e instanceof BladZrodla
           ? e

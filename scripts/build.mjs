@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, context } from 'esbuild';
 
-
 const katalog = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(katalog, 'dist');
 const zasoby = join(dist, 'zasoby');
@@ -89,9 +88,8 @@ const daneZnakow = {
     b.onResolve({ filter: /^#binary-trie$/ }, (a) => ({ path: join(a.resolveDir, PLIK_ZNAKOW) }));
   },
 };
-const PLIK_ZNAKOW = JSON.parse(
-  await readFile(join(katalog, 'node_modules/unicode-properties/package.json'), 'utf8'),
-).imports['#binary-trie'].default;
+const PLIK_ZNAKOW = JSON.parse(await readFile(join(katalog, 'node_modules/unicode-properties/package.json'), 'utf8'))
+  .imports['#binary-trie'].default;
 
 const wspolne = { bundle: true, minify: true, legalComments: 'none', logLevel: 'warning' };
 const zadania = [

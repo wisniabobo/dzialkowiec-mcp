@@ -88,8 +88,19 @@ export function liczbaMiejsc(l: Limity, mieszkania: number, p: Powierzchnie): nu
 
 /** Szybki, analityczny bilans układu. Rysunek terenu weryfikuje go później na siatce. */
 export function policzStan(skrzydla: Skrzydlo[], n: number, l: Limity, pr: Program, parkowanie: Parkowanie): Stan {
+  return stanRzutow(rzuty(skrzydla), skrzydla, n, l, pr, parkowanie);
+}
+
+/** To samo dla gotowych obrysów, np. z rysunku architekta; `skrzydla` dają wtedy tylko głębokość i kierunek. */
+export function stanRzutow(
+  obrysy: Obszar[],
+  skrzydla: Skrzydlo[],
+  n: number,
+  l: Limity,
+  pr: Program,
+  parkowanie: Parkowanie,
+): Stan {
   const A = l.powierzchniaDzialki;
-  const obrysy = rzuty(skrzydla);
   const wielorodzinna = pr.zabudowa === 'wielorodzinna';
   const rodzaj = RODZAJE[pr.zabudowa];
   const glebokosc = skrzydla[0]?.glebokosc ?? 12;

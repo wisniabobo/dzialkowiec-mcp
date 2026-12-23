@@ -2,14 +2,15 @@ import { McpServer } from '@modelcontextprotocol/server';
 import { PNG } from 'pngjs';
 import { z } from 'zod';
 import * as A from './analiza.js';
+import { dxfKoncepcji } from './cad/geodezja.js';
 import { BladZrodla, sprobuj } from './data/http.js';
 import { rysunekPlanu, uchwalyPlanu } from './data/plany.js';
+import { pobierzPubliczny } from './data/publiczny.js';
 import { pobierzTransakcje, type Transakcja } from './data/transakcje.js';
 import { type Uchwala, wczytajUchwale, wyciagZUchwaly } from './data/uchwala.js';
 import { KATEGORIE, type Kategoria } from './data/zagrozenia.js';
 import { CYTAT_O_CENIE, cenaGruntuDlaInwestora, przedzialCeny } from './engine/cena.js';
 import type { Ustalenia, Zabudowa } from './engine/typy.js';
-import { dxf } from './export/dxf.js';
 import { glb } from './export/glb.js';
 import { ifc } from './export/ifc.js';
 import { csv, geojson } from './export/plaskie.js';
@@ -32,6 +33,8 @@ export interface OpcjeSerwera {
     nazwa: string,
     pliki: { nazwa: string; dane: Buffer; mime: string }[],
   ) => Promise<{ nazwa: string; uri: string; mime: string }[]>;
+  /** Czyta plik z komputera użytkownika. Tylko w trybie lokalnym; przez HTTP działają wyłącznie adresy https. */
+  wczytajPlik?: (sciezka: string) => Promise<Buffer>;
 }
 
 type Tresc =
@@ -195,6 +198,26 @@ const dataMiesiecyTemu = (n: number): string => {
   return d.toISOString().slice(0, 10);
 };
 
+function znanaAnaliza(id: string): A.Analiza {
+  const a = A.analiza(id);
+  if (!a) throw new BladZrodla('Analiza', `nie ma ${id} w pamięci. Policz ją ponownie przez policz_chlonnosc`, 404);
+  return a;
+}
+
+const MAKS_DXF = 40 * 1024 * 1024;
+
+/** Rysunek z dysku (tylko lokalnie) albo spod publicznego adresu. */
+async function wczytajRysunek(plik: string, zDysku: OpcjeSerwera['wczytajPlik']): Promise<Buffer> {
+  if (/^https?:/i.test(plik)) return (await pobierzPubliczny(plik, 'Rysunek')).dane;
+  if (!zDysku) throw new BladZrodla('Rysunek', 'ten serwer czyta tylko pliki spod adresu https', 400);
+  if (!/\.dxf$/i.test(plik)) throw new BladZrodla('Rysunek', 'podaj plik z rozszerzeniem .dxf', 400);
+  const dane = await zDysku(plik).catch(() => {
+    throw new BladZrodla('Rysunek', `nie mogę otworzyć pliku ${plik}`, 404);
+  });
+  if (dane.length > MAKS_DXF) throw new BladZrodla('Rysunek', 'plik ma ponad 40 MB', 413);
+  return dane;
+}
+
 export interface OpcjePlikow {
   wniosek?: string;
   /** Wzmianka o AI w stopkach plików. */
@@ -260,7 +283,7 @@ export async function plikiRaportu(
     ...(w
       ? [
           plik('model-3d.html', model3d, 'text/html; charset=utf-8'),
-          plik('koncepcja.dxf', dxf(a, w, podpis), 'image/vnd.dxf'),
+          plik('koncepcja.dxf', Buffer.from(dxfKoncepcji(scena)), 'image/vnd.dxf'),
           plik('koncepcja.ifc', ifc(a, w, podpis), 'application/x-step'),
           plik('koncepcja.glb', glb(a, w, podpis), 'model/gltf-binary'),
           plik('koncepcja.geojson', geojson(a, w, podpis), 'application/geo+json'),
@@ -416,6 +439,35 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
   );
 
   s.registerTool(
+    'sprawdz_projekt',
+    {
+      title: 'Sprawdź rysunek architekta (DXF)',
+      description:
+        'Wczytuje DXF z obrysem budynków (PL-2000 lub PUWG 1992) i sprawdza odległości, wskaźniki, słońce i PUM przy limitach z policz_chlonnosc.',
+      inputSchema: z.object({
+        analiza: z.string().max(12).describe('identyfikator z policz_chlonnosc'),
+        plik: z
+          .string()
+          .min(3)
+          .max(1000)
+          .describe(o.wczytajPlik ? 'ścieżka na tym komputerze albo adres https' : 'adres https pliku'),
+        warstwa: z.string().max(100).optional().describe('warstwa z obrysem budynku'),
+        kondygnacje: z.number().int().positive().max(60).optional(),
+      }),
+      annotations: odczyt,
+      _meta: { ui: { resourceUri: WIDOK }, 'ui/resourceUri': WIDOK },
+    },
+    bezpiecznie(async (p: { analiza: string; plik: string; warstwa?: string; kondygnacje?: number }) => {
+      const a = znanaAnaliza(p.analiza);
+      const dane = await wczytajRysunek(p.plik, o.wczytajPlik);
+      const { ocena, projekt } = A.ocenRysunek(a, dane, { warstwa: p.warstwa, kondygnacje: p.kondygnacje });
+      const w = tekst(T.opisProjektu(ocena, projekt, a));
+      w._meta = { scena: zbudujScene(ocena) };
+      return w;
+    }),
+  );
+
+  s.registerTool(
     'sprawdz_zagrozenia',
     {
       title: 'Zagrożenia szczegółowo',
@@ -517,13 +569,7 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     bezpiecznie(async (p: { analiza: string; wniosek?: string; szacunek_ceny?: boolean; stopka_ai?: boolean }) => {
-      const a = A.analiza(p.analiza);
-      if (!a)
-        throw new BladZrodla(
-          'Raport',
-          `nie ma analizy ${p.analiza} w pamięci. Policz ją ponownie przez policz_chlonnosc`,
-          404,
-        );
+      const a = znanaAnaliza(p.analiza);
       const pliki = await plikiRaportu(a, {
         wniosek: p.wniosek,
         szacunekCeny: p.szacunek_ceny,

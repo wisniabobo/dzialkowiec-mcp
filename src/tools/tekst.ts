@@ -1,4 +1,5 @@
 import type { Analiza, Teren } from '../analiza.js';
+import type { ProjektZDxf } from '../cad/projekt.js';
 import { KONFIG } from '../config.js';
 import type { PlanOgolny, StanPlanistyczny, StrefaPog } from '../data/plany.js';
 import type { Transakcja } from '../data/transakcje.js';
@@ -236,6 +237,28 @@ function opisPozostalych(a: Analiza): string[] {
     }),
     `Razem w najlepszych wariantach: ${pl(suma((w) => uzytkowa(w.powierzchnie)))} m²${mieszkalny ? `, ${suma((w) => w.mieszkania)} lokali` : ''}.`,
   ];
+}
+
+/** Projekt architekta obok wariantu narzędzia przy tych samych limitach. */
+export function opisProjektu(o: Analiza, p: ProjektZDxf, wzor: Analiza): string {
+  const c = o.wynik;
+  const w = c.warianty[0] as Wariant;
+  const naj = wzor.wynik.warianty[0];
+  const [mam, moglo] = [w, naj].map((x) => (x ? uzytkowa(x.powierzchnie) : 0)) as [number, number];
+  const roznica = moglo - mam;
+  return linie(
+    `Projekt z rysunku: ${p.budynki.length} bud., warstwy ${p.warstwy.join(', ')}, układ ${p.uklad} [analiza ${o.id}]`,
+    opisWariantu(w, c.zabudowa).replace(/^ {2}Ogranicza:.*\n?/m, ''),
+    w.kontrole.some((k) => k.status === 'niespełnione')
+      ? null
+      : 'Wszystkie sprawdzane warunki są spełnione albo wymagają tylko uwagi.',
+    naj &&
+      (roznica > mam * 0.03
+        ? `Rezerwa: przy tych samych limitach wariant ${naj.id} (${naj.nazwa.toLowerCase()}) daje ${pl(moglo)} m², czyli o ${pl(roznica)} m² więcej.`
+        : 'Projekt wykorzystuje działkę co najmniej tak dobrze jak wariant policzony przez narzędzie.'),
+    'Parking, dojazdy i plac zabaw rozmieszcza narzędzie, bo sprawdza, czy się mieszczą; nie są odczytane z rysunku.',
+    dokladnosc(c.zabudowa),
+  );
 }
 
 export function opisTransakcji(t: Transakcja[], rodzaj: string, promien: number, od: string, ile: number): string {

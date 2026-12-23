@@ -23,9 +23,15 @@ const kwantyl = (v: number[], p: number): number => {
   return (s[a] as number) + (((s[a + 1] ?? s[a]) as number) - (s[a] as number)) * (i - a);
 };
 
-/** Transakcje podobne wielkością (od 0,4 do 2,5 powierzchni terenu), z pominięciem skrajnych pomyłek w rejestrze. */
+/**
+ * Transakcje niezabudowanych działek podobnej wielkości (od 0,4 do 2,5 powierzchni terenu),
+ * z pominięciem skrajnych pomyłek w rejestrze.
+ */
 export function podobne(t: Transakcja[], powierzchnia: number): Transakcja[] {
-  const w = t.filter((x) => x.powierzchnia > powierzchnia * 0.4 && x.powierzchnia < powierzchnia * 2.5);
+  const wielkosc = t.filter((x) => x.powierzchnia > powierzchnia * 0.4 && x.powierzchnia < powierzchnia * 2.5);
+  // Cena działki z domem to głównie cena domu, więc gdy jest z czego wybierać, liczą się tylko puste.
+  const puste = wielkosc.filter((x) => /niezabudowana/.test(x.opis));
+  const w = puste.length >= MIN_TRANSAKCJI ? puste : wielkosc.filter((x) => !/(^|\s)zabudowana/.test(x.opis));
   if (w.length < MIN_TRANSAKCJI) return w;
   const srodek = kwantyl(
     w.map((x) => x.zaMetr),

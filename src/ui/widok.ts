@@ -19,7 +19,10 @@ import {
   WebGLRenderer,
 } from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { dxfKoncepcji } from '../cad/geodezja.js';
+import { rysunekZeSceny } from '../cad/rysunek.js';
 import type { Scena, ScenaWariantu } from '../render/scena.js';
+import { kolorAci, PodgladCad } from './cad.js';
 import { CIEMNA, JASNA, type ModelWariantu, modelWariantu, otoczenie, type Paleta, zwolnij } from './model.js';
 
 declare global {
@@ -331,6 +334,8 @@ function pokaz(d: Scena) {
   wybrany = 0;
   widok?.usun();
   widok = null;
+  rysunekCad?.usun();
+  rysunekCad = null;
   arkusz.removeAttribute('aria-busy');
   const w = d.warianty[0];
   if (!w) {
@@ -348,9 +353,10 @@ function pokaz(d: Scena) {
     .join('')}</div>
 <div class="scena" id="scena">
   <div class="narzedzia">
-    <button class="przycisk" data-widok="3d" aria-pressed="true">3D</button><button class="przycisk" data-widok="rzut" aria-pressed="false">Z góry</button>
+    <button class="przycisk" data-widok="3d" aria-pressed="true">3D</button><button class="przycisk" data-widok="rzut" aria-pressed="false">Z góry</button><button class="przycisk" data-widok="cad" aria-pressed="false">Rysunek CAD</button>
     <button class="przycisk" data-warstwa="slonce" aria-pressed="false">Słońce w oknach</button><button class="przycisk" data-warstwa="garaz" aria-pressed="false" hidden>Garaż</button>
   </div>
+  <div class="plansza" id="plansza" hidden></div>
   <svg class="roza" viewBox="0 0 34 44" aria-label="Kierunek północy"><g id="roza" style="transform-origin:17px 20px"><path d="M17 3l6 26-6-4-6 4z"/></g><text x="17" y="43">N</text></svg>
   <div class="dzien"><output id="godzina"></output><input type="range" id="slonce" min="-5" max="5" step="0.1" value="2.2" aria-label="Godzina w dniu równonocy"></div>
 </div>
@@ -379,8 +385,10 @@ function pokaz(d: Scena) {
   });
   arkusz.querySelectorAll<HTMLButtonElement>('[data-widok]').forEach((b) => {
     b.onclick = () => {
+      const cad = b.dataset.widok === 'cad';
+      pokazCad(cad);
       if (b.dataset.widok === 'rzut') widok?.rzut();
-      else widok?.perspektywa();
+      else if (!cad) widok?.perspektywa();
       arkusz.querySelectorAll('[data-widok]').forEach((x) => {
         x.setAttribute('aria-pressed', String(x === b));
       });
@@ -402,6 +410,91 @@ function pokaz(d: Scena) {
   obslugaLimitow();
 }
 
+let rysunekCad: PodgladCad | null = null;
+
+/** Rysunek techniczny zamiast modelu 3D: te same dane co w pliku DXF, z warstwami i pomiarem. */
+function pokazCad(wlacz: boolean) {
+  const plansza = document.getElementById('plansza') as HTMLElement;
+  const el = document.getElementById('scena') as HTMLElement;
+  rysunekCad?.usun();
+  rysunekCad = null;
+  plansza.hidden = !wlacz;
+  el.classList.toggle('cad-widoczny', wlacz);
+  // Rysunek ma zawsze północ u góry, a róża w widoku 3D obraca się z kamerą.
+  const roza = document.getElementById('roza');
+  if (roza && wlacz) roza.style.transform = 'none';
+  if (!wlacz || !scena) return;
+  const r = rysunekZeSceny(scena, wybrany);
+  const uzyte = r.warstwy.filter((w) => r.elementy.some((e) => e.w === w.nazwa));
+  plansza.innerHTML = `<div class="cad-pole"></div>
+<div class="cad-pasek"><button class="przycisk" data-cad="mierz" aria-pressed="false">Zmierz</button><button class="przycisk" data-cad="plus" aria-label="Przybliż">+</button><button class="przycisk" data-cad="minus" aria-label="Oddal">−</button><button class="przycisk" data-cad="calosc">Całość</button><button class="przycisk" data-cad="pobierz">Pobierz DXF</button><output></output></div>
+<details class="cad-warstwy"><summary>Warstwy</summary>${uzyte
+    .map(
+      (w) =>
+        `<label><input type="checkbox" value="${w.nazwa}"${w.ukryta ? '' : ' checked'}><i style="background:${kolorAci(w.kolor)}"></i>${esc(w.opis ?? w.nazwa)}</label>`,
+    )
+    .join('')}</details>`;
+  const p = new PodgladCad(plansza.querySelector('.cad-pole') as HTMLElement, { ...r, warstwy: uzyte });
+  rysunekCad = p;
+  const stan = plansza.querySelector('output') as HTMLOutputElement;
+  p.stan = (t) => {
+    stan.textContent = t;
+  };
+  plansza.querySelectorAll<HTMLInputElement>('.cad-warstwy input').forEach((i) => {
+    i.onchange = () => p.pokaz(i.value, i.checked);
+  });
+  p.svg.addEventListener(
+    'wheel',
+    (e) => {
+      if (!e.ctrlKey && !e.metaKey && !document.fullscreenElement && arkusz.dataset.tryb !== 'fullscreen') return;
+      e.preventDefault();
+      p.zbliz(Math.exp(e.deltaY * 0.0022), { x: e.clientX, y: e.clientY });
+    },
+    { passive: false },
+  );
+  plansza.querySelectorAll<HTMLButtonElement>('[data-cad]').forEach((b) => {
+    b.onclick = () => {
+      const co = b.dataset.cad;
+      if (co === 'plus') p.zbliz(0.7);
+      else if (co === 'minus') p.zbliz(1 / 0.7);
+      else if (co === 'calosc') p.dopasuj();
+      else if (co === 'pobierz') void pobierzDxf(stan);
+      else {
+        const w = b.getAttribute('aria-pressed') !== 'true';
+        b.setAttribute('aria-pressed', String(w));
+        p.zmierz(w);
+      }
+    };
+  });
+}
+
+/** DXF powstaje na miejscu z danych widoku. Aplikacja z rozmową zapisuje go sama, przeglądarka jako zwykłe pobranie. */
+async function pobierzDxf(stan: HTMLOutputElement) {
+  if (!scena) return;
+  const dane = dxfKoncepcji(scena, wybrany);
+  const nazwa = `koncepcja_${scena.analiza}_${scena.warianty[wybrany]?.id ?? ''}.dxf`;
+  try {
+    if (app?.getHostCapabilities()?.downloadFile) {
+      const blob = btoa(dane.reduce((s, b) => s + String.fromCharCode(b), ''));
+      const w = await app.downloadFile({
+        contents: [{ type: 'resource', resource: { uri: `file:///${nazwa}`, mimeType: 'image/vnd.dxf', blob } }],
+      });
+      stan.textContent = w.isError ? 'Aplikacja odmówiła zapisu pliku.' : `Zapisano ${nazwa}`;
+      return;
+    }
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([dane as Uint8Array<ArrayBuffer>], { type: 'image/vnd.dxf' }));
+    a.download = nazwa;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    stan.textContent = app
+      ? 'Jeśli plik się nie zapisał, poproś w rozmowie o raport: DXF jest w komplecie.'
+      : `Pobieram ${nazwa}`;
+  } catch {
+    stan.textContent = 'Nie udało się zapisać. Poproś w rozmowie o raport: DXF jest w komplecie.';
+  }
+}
+
 function godzina(h: number) {
   widok?.slonce(h);
   const o = document.getElementById('godzina');
@@ -417,6 +510,7 @@ function wariant(i: number) {
     (b as HTMLElement).tabIndex = k === i ? 0 : -1;
   });
   widok?.wariant(w);
+  if (rysunekCad) pokazCad(true);
   const g = arkusz.querySelector<HTMLElement>('[data-warstwa=garaz]');
   if (g) g.hidden = !w.garaz;
   const limit = (n: string) => scena?.parametry.find((p) => p.nazwa.startsWith(n))?.tekst.replace(/ \(.*\)/, '') ?? '';
@@ -540,7 +634,7 @@ async function polacz() {
     type M = { scena?: Scena; zapytanie?: Record<string, unknown> } | undefined;
     let m = p._meta as M;
     // Część aplikacji nie przekazuje `_meta` do widoku. Wtedy pytamy serwer jeszcze raz (wynik jest w pamięci).
-    if (!m?.scena && argumenty && a.getHostCapabilities()?.serverTools)
+    if (!m?.scena && argumenty?.dzialka && a.getHostCapabilities()?.serverTools)
       m = (await a.callServerTool({ name: 'policz_chlonnosc', arguments: argumenty }))._meta as M;
     if (m?.scena) {
       zapytanie = m.zapytanie ?? argumenty ?? null;

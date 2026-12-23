@@ -165,6 +165,112 @@ input {
   gap: 6px;
   max-width: calc(100% - 70px);
 }
+.plansza {
+  position: absolute;
+  inset: 0;
+  background: #1a2025;
+  color: #e8edf1;
+}
+.cad-widoczny .dzien,
+.cad-widoczny .podpis,
+.cad-widoczny [data-warstwa] {
+  display: none;
+}
+.cad-widoczny .roza path,
+.cad-widoczny .roza text {
+  fill: #e8edf1;
+}
+.cad-pole,
+.cad {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.cad {
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.cad:active {
+  cursor: grabbing;
+}
+.cad.mierzy {
+  cursor: crosshair;
+}
+.cad path,
+.cad circle {
+  stroke-width: 1.3;
+}
+.cad text {
+  font-family: Barlow, sans-serif;
+}
+.pomiar path {
+  stroke: #ffe14d;
+  stroke-width: 2;
+  fill: none;
+}
+.pomiar circle,
+.pomiar text {
+  fill: #ffe14d;
+}
+.pomiar text {
+  font-weight: 600;
+  text-anchor: middle;
+}
+.cad-pasek {
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: 10px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.cad-pasek .przycisk {
+  background: #1a2025;
+  color: #e8edf1;
+  border-color: #6d7a85;
+}
+.cad-pasek .przycisk[aria-pressed="true"] {
+  background: #ffe14d;
+  color: #1a2025;
+  border-color: #ffe14d;
+}
+.cad-pasek output {
+  font-size: 14px;
+  padding: 2px 8px;
+  background: #1a2025;
+}
+.cad-warstwy {
+  position: absolute;
+  right: 10px;
+  top: 62px;
+  max-height: calc(100% - 120px);
+  overflow: auto;
+  background: #1a2025;
+  border: 1px solid #6d7a85;
+  padding: 4px 10px 6px;
+  font-size: 14px;
+}
+.cad-warstwy summary {
+  color: #e8edf1;
+  padding: 0;
+}
+.cad-warstwy label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 0;
+}
+.cad-warstwy i {
+  width: 12px;
+  height: 3px;
+}
+.narzedzia {
+  z-index: 1;
+}
 .roza {
   position: absolute;
   right: 12px;

@@ -1,6 +1,7 @@
 import { type Dzialka, ksztalt, type Sasiedztwo } from '../geo/dzialka.js';
 import {
   type Obszar,
+  obwod,
   odleglosc,
   odlegloscObszarow,
   odsun,
@@ -26,6 +27,7 @@ import {
   policzStan,
   SEGMENT,
   type Stan,
+  stanRzutow,
   wysokoscBudynku,
   zielenNaDachu,
 } from './bilans.js';
@@ -69,6 +71,73 @@ export interface ZapytanieChlonnosci {
 
 const pl = (v: number, m = 0) => v.toLocaleString('pl-PL', { minimumFractionDigits: 0, maximumFractionDigits: m });
 const proc = (v: number) => `${pl(v * 100, 1)}%`;
+
+/**
+ * Sprawdza cudzy projekt: te same reguły i ten sam model powierzchni, ale budynki zostają tam,
+ * gdzie narysował je architekt.
+ */
+export function ocenProjekt(z: ZapytanieChlonnosci, budynki: Pierscien[], kondygnacje: number): Chlonnosc {
+  const { limity, program, parametry, uwagi } = rozstrzygnij(z);
+  const zbieznosc = zbieznoscPuwg(z.dlugosc, z.szerokosc);
+  const x: Kontekst = {
+    z,
+    limity,
+    program,
+    slonce: sloncePodczasRownonocy(z.szerokosc, zbieznosc),
+    sloncePlacu: sloncePodczasRownonocy(z.szerokosc, zbieznosc, 4, 15),
+  };
+  const kat = kierunki(budynki, 1)[0] ?? 0;
+  const najwiekszy = budynki.reduce((a, b) => (pole([b]) > pole([a]) ? b : a));
+  const skrzydlo: Skrzydlo = {
+    x: 0,
+    y: 0,
+    kat,
+    dlugosc: pole([najwiekszy]) / trakt([najwiekszy]),
+    glebokosc: trakt([najwiekszy]),
+    grupa: 0,
+    kotwica: 0,
+  };
+  const wybor = z.zalozenia?.parkowanie;
+  const oba: Parkowanie[] = RODZAJE[z.zabudowa].garaz && wybor !== 'naziemne' ? ['podziemne'] : ['naziemne'];
+  const warianty = oba.map((parkowanie, i) => {
+    const stan = stanRzutow(
+      budynki.map((b) => [b]),
+      [skrzydlo],
+      kondygnacje,
+      limity,
+      program,
+      parkowanie,
+    );
+    const k: Kandydat = {
+      uklad: [skrzydlo],
+      ostrozny: false,
+      stan,
+      ogranicza: null,
+      parkowanie,
+      dzialka: RODZAJE[z.zabudowa].ciagly ? limity.powierzchniaDzialki : 0,
+    };
+    const { ocena: _, bezStrat: __, ...w } = dopracuj(k, x, 'Projekt z rysunku', false, true);
+    return { ...w, id: `P${i + 1}` };
+  });
+  const warunki = warunkiObszaru(z, kondygnacje);
+  return {
+    dzialka: z.dzialka,
+    zabudowa: z.zabudowa,
+    parametry,
+    obszarZabudowy: obszarZabudowy(z.dzialka, warunki, z.otoczenie),
+    odsuniecia: z.dzialka.boki.map((b) => ({ bok: b.id, ...odsuniecie(b, warunki) })),
+    warianty,
+    dzwignie: [],
+    uwagi,
+  };
+}
+
+/** Szerokość skrzydła: krótszy bok prostokąta o tym samym polu i obwodzie. */
+const trakt = (o: Obszar): number => {
+  const [p, L] = [pole(o), o.reduce((s, r) => s + obwod(r), 0)];
+  const d = L * L - 16 * p;
+  return d > 0 ? (L - Math.sqrt(d)) / 4 : Math.sqrt(p);
+};
 
 /** Rozstrzyga, skąd bierze się każda liczba: z planu, z przepisu czy z założenia. */
 function rozstrzygnij(z: ZapytanieChlonnosci) {
@@ -460,7 +529,7 @@ interface Dopracowany extends Wariant {
  * Rysuje teren i bada słońce. Gdy parking albo zieleń się nie mieszczą, skraca budynki. W trybie dokładnym
  * szuka potem największej długości, która jeszcze się mieści, żeby nie oddać za dużo.
  */
-function dopracuj(k: Kandydat, x: Kontekst, nazwa: string, dokladnie = false): Dopracowany {
+function dopracuj(k: Kandydat, x: Kontekst, nazwa: string, dokladnie = false, bezZmian = false): Dopracowany {
   const { z, limity: l, program: pr } = x;
   const wielorodzinna = pr.zabudowa === 'wielorodzinna';
   const { ciagly, mieszkalny } = RODZAJE[pr.zabudowa];
@@ -529,7 +598,7 @@ function dopracuj(k: Kandydat, x: Kontekst, nazwa: string, dokladnie = false): D
   let ogranicza = k.ogranicza;
   let f = 1;
   let zaDuzo = 1;
-  for (let proba = 0; !pasuje(r) && proba < 11; proba++) {
+  for (let proba = 0; !bezZmian && !pasuje(r) && proba < 11; proba++) {
     ogranicza = r.zaMaloMiejsc ? 'miejsca postojowe na terenie' : 'zieleń i parking';
     const skala = r.zaMaloMiejsc
       ? Math.max(A < 5000 ? 0.86 : 0.7, Math.min(0.96, (r.teren.naziemne + 1) / r.stan.miejsca))

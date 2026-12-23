@@ -53,6 +53,7 @@ describe('serwer MCP', () => {
       'policz_chlonnosc',
       'przygotuj_raport',
       'sprawdz_plan',
+      'sprawdz_projekt',
       'sprawdz_zagrozenia',
       'transakcje_w_okolicy',
     ]);

@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { czytajDxf } from './cad/dxf.js';
+import { odczytajProjekt, type ProjektZDxf } from './cad/projekt.js';
 import { znajdzAdres } from './data/adresy.js';
 import { budynkiZEwidencji } from './data/budynki.js';
 import { type Ewidencja, ewidencjaWPunkcie } from './data/egib.js';
@@ -9,7 +11,7 @@ import { rozpoznajSasiedztwo, type Sasiad } from './data/sasiedztwo.js';
 import { type DzialkaEwid, dzialkaWPunkcie, dzialkiPoId, dzialkiPoNazwie, podzialyDzialki } from './data/uldk.js';
 import { rozbijObreb, rozwinWybor, skrocDzialki, type Wybor } from './data/wybor.js';
 import { type Kategoria, sprawdzZagrozenia, type Zagrozenie } from './data/zagrozenia.js';
-import { policzChlonnosc, type ZapytanieChlonnosci } from './engine/chlonnosc.js';
+import { ocenProjekt, policzChlonnosc, type ZapytanieChlonnosci } from './engine/chlonnosc.js';
 import type { Chlonnosc, Ustalenia, Zabudowa, Zalozenia } from './engine/typy.js';
 import { mieszkaniaWPowiecie } from './engine/wzorce.js';
 import { type Dzialka, doPuwg, dzialkaZObrysow, type Ksztalt, kompleksy, ksztalt, zPuwg } from './geo/dzialka.js';
@@ -356,6 +358,13 @@ export function policz(t: Teren, p: ParametryChlonnosci, zrodloLimitow?: string)
     .slice(0, 6);
   const jest = analizy.get(id);
   if (jest) return jest;
+  const wynik = policzChlonnosc(zapytanie(t, p));
+  const naKilku = budynekNaKilkuDzialkach(t, wynik);
+  if (naKilku) wynik.uwagi.push(naKilku);
+  return analizy.set(id, { id, teren: t, parametry: p, wynik, zrodloLimitow, pozostale: [] });
+}
+
+function zapytanie(t: Teren, p: ParametryChlonnosci): ZapytanieChlonnosci {
   const dzialka: Dzialka = {
     ...t.dzialka,
     boki: t.dzialka.boki.map((b) =>
@@ -371,7 +380,7 @@ export function policz(t: Teren, p: ParametryChlonnosci, zrodloLimitow?: string)
         : b,
     ),
   };
-  const z: ZapytanieChlonnosci = {
+  return {
     dzialka,
     zabudowa: p.zabudowa,
     ustalenia: p.ustalenia,
@@ -385,10 +394,25 @@ export function policz(t: Teren, p: ParametryChlonnosci, zrodloLimitow?: string)
     dlugosc: t.dlugosc,
     rynek: mieszkaniaWPowiecie(t.ewid[0]?.id),
   };
-  const wynik = policzChlonnosc(z);
-  const naKilku = budynekNaKilkuDzialkach(t, wynik);
-  if (naKilku) wynik.uwagi.push(naKilku);
-  return analizy.set(id, { id, teren: t, parametry: p, wynik, zrodloLimitow, pozostale: [] });
+}
+
+/** Ocenia projekt z pliku DXF przy limitach z wcześniejszej analizy tej samej działki. */
+export function ocenRysunek(
+  a: Analiza,
+  dane: Uint8Array,
+  o: { warstwa?: string; kondygnacje?: number },
+): { ocena: Analiza; projekt: ProjektZDxf } {
+  let projekt: ProjektZDxf;
+  try {
+    projekt = odczytajProjekt(czytajDxf(dane), a.teren.dzialka, o.warstwa);
+  } catch (e) {
+    throw new BladZrodla('Rysunek', (e as Error).message, 400);
+  }
+  const n = o.kondygnacje ?? projekt.kondygnacje;
+  if (!n) throw new BladZrodla('Rysunek', 'z pliku nie wynika wysokość budynku. Podaj liczbę kondygnacji', 400);
+  const wynik = ocenProjekt(zapytanie(a.teren, a.parametry), projekt.budynki, n);
+  const id = createHash('sha1').update(a.id).update(dane).update(JSON.stringify(o)).digest('hex').slice(0, 6);
+  return { projekt, ocena: analizy.set(id, { ...a, id, wynik, pozostale: [] }) };
 }
 
 /** Dom albo blok postawiony na granicy dwóch działek: wolno, ale najpierw trzeba uporządkować własność. */
