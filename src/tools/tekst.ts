@@ -2,7 +2,9 @@ import type { Analiza, Teren } from '../analiza.js';
 import type { PlanOgolny, StanPlanistyczny, StrefaPog } from '../data/plany.js';
 import type { Transakcja } from '../data/transakcje.js';
 import { POZA_ZASIEGIEM, type Zagrozenie } from '../data/zagrozenia.js';
+import { DOKLADNOSC } from '../engine/pum.js';
 import type { Wariant } from '../engine/typy.js';
+import { czasPozwolenia, WZORCE } from '../engine/wzorce.js';
 import { przepis } from '../law/zrodla.js';
 
 /**
@@ -23,7 +25,7 @@ export function naglowekDzialki(t: Teren): string {
   const e = t.ewid[0];
   if (!e) return '';
   const gdzie = [e.gmina, `obręb ${e.obreb}`, `pow. ${e.powiat}`, `woj. ${e.wojewodztwo}`].join(', ');
-  return `${t.ewid.length > 1 ? `${t.ewid.length} działki: ` : 'Działka '}${t.ewid.map((x) => x.id).join(', ')} (${gdzie})`;
+  return `${t.ewid.length > 1 ? `Działek ${t.ewid.length}: ` : 'Działka '}${t.nazwa} (${gdzie})`;
 }
 
 export function opisDzialki(t: Teren): string {
@@ -38,7 +40,9 @@ export function opisDzialki(t: Teren): string {
     .join('; ');
   return linie(
     naglowekDzialki(t),
-    `Powierzchnia ${pl(t.dzialka.powierzchnia)} m²${t.ewidencja?.powierzchnia ? ` (w ewidencji ${pl(t.ewidencja.powierzchnia)})` : ''}, wymiary ok. ${pl(k.dlugosc)} × ${pl(k.szerokosc)} m${k.regularnosc < 0.75 ? ', kształt nieregularny' : ''}${k.kwadrat16 ? '' : ', wąska: nie mieści kwadratu 16 × 16 m, więc dom może stanąć przy granicy (WT 2026 § 11 ust. 3)'}`,
+    t.czesci.length > 1 &&
+      `Teren w ${t.czesci.length} osobnych częściach: ${t.czesci.map((c) => `${pl(c.powierzchnia)} m²`).join(', ')}`,
+    `Powierzchnia ${pl(t.dzialka.powierzchnia)} m²${t.ewidencja?.powierzchnia ? ` (w ewidencji ${pl(t.ewidencja.powierzchnia)})` : ''}, wymiary ${t.czesci.length > 1 ? 'największej części ' : ''}ok. ${pl(k.dlugosc)} × ${pl(k.szerokosc)} m${k.regularnosc < 0.75 ? ', kształt nieregularny' : ''}${k.kwadrat16 ? '' : ', wąska: nie mieści kwadratu 16 × 16 m, więc dom może stanąć przy granicy (WT 2026 § 11 ust. 3)'}`,
     `Boki: ${boki}`,
     t.ewidencja &&
       [
@@ -48,7 +52,16 @@ export function opisDzialki(t: Teren): string {
         .filter(Boolean)
         .join('; '),
     dojazd(t),
+    wolneObok(t),
   );
+}
+
+/** Dokupienie sąsiedniej działki bywa tańsze niż walka o każdy metr na wąskiej, więc podajemy kandydatów. */
+function wolneObok(t: Teren): string | false {
+  const mala = t.ewid.length === 1 && (t.dzialka.powierzchnia < 600 || !t.ksztalt.kwadrat16);
+  const lista = [...t.wolne].sort((a, b) => b.powierzchnia - a.powierzchnia).slice(0, 6);
+  if (!lista.length) return mala && 'Sama działka jest mała. Jeśli sąsiednie też wchodzą w grę, podaj wszystkie naraz.';
+  return `Niezabudowane działki obok: ${lista.map((w) => `${w.id} (${pl(w.powierzchnia)} m², bok ${w.bok})`).join(', ')}.${mala ? ' Sama działka jest mała; jeśli któraś z nich wchodzi w grę, podaj je razem.' : ''}`;
 }
 
 function dojazd(t: Teren): string {
@@ -161,7 +174,22 @@ export function opisWariantu(w: Wariant): string {
     `  Ogranicza: ${w.ogranicza}`,
     zle.length > 0 && `  NIEZGODNE: ${zle.map((k) => `${k.nazwa}: ${k.opis} (${k.podstawa})`).join('; ')}`,
     uwagi.length > 0 && `  Uwaga: ${uwagi.map((k) => `${k.nazwa.toLowerCase()}: ${k.opis}`).join('; ')}`,
+    !!w.chwyty?.length && `  Jak: ${(w.chwyty ?? []).map((c) => `${c.co} [${c.podstawa}; ${c.haczyk}]`).join('; ')}`,
   );
+}
+
+/** Ile naprawdę myli się model: zmierzone na polskich budynkach, a nie „mniej więcej”. */
+export const dokladnosc = (domy: boolean): string =>
+  domy
+    ? 'Powierzchnia domów zależy od projektu; na tym etapie licz się z różnicą kilkunastu procent.'
+    : `Dokładność PUM: na ${pl(DOKLADNOSC.budynkow)} prawdziwych polskich bloków model myli się zwykle o ${proc(DOKLADNOSC.typowyBlad)}, a w 2 na 3 przypadki o mniej niż ${proc(DOKLADNOSC.dwieTrzecie)}.`;
+
+/** Z rejestru GUNB: ile czeka się na pozwolenie w powiecie działki. */
+export function opisCzasuPozwolenia(idDzialki: string | undefined): string {
+  const [b, d] = [czasPozwolenia(idDzialki, 'blok'), czasPozwolenia(idDzialki, 'dom')];
+  const jeden = (n: string, c: typeof b) =>
+    `${n} zwykle ${c.mediana} dni, co czwarty ponad ${c.dlugo} (${pl(c.decyzji)} decyzji${c.lokalne ? '' : ' w kraju'})`;
+  return `Pozwolenie na budowę w tym powiecie: ${jeden('blok', b)}; ${jeden('dom', d)}. Rejestr GUNB, 3 lata do ${WZORCE.stan}.`;
 }
 
 export function opisChlonnosci(a: Analiza): string {
@@ -173,8 +201,25 @@ export function opisChlonnosci(a: Analiza): string {
     c.dzwignie.length > 0 &&
       `Co dałoby więcej PUM: ${c.dzwignie.map((d) => `${d.zmiana}: +${pl(d.pum)} m²`).join('; ')}`,
     c.uwagi.length > 0 && `Zastrzeżenia: ${c.uwagi.join(' ')}`,
-    c.warianty.length > 0 && 'Dokładność na tym etapie to ok. ±10%.',
+    ...opisPozostalych(a),
+    c.warianty.length > 0 && dokladnosc(c.zabudowa !== 'wielorodzinna'),
   );
+}
+
+/** Części terenu przedzielone drogą albo cudzą działką: po jednej linii i suma. */
+function opisPozostalych(a: Analiza): string[] {
+  if (!a.pozostale.length) return [];
+  const wszystkie = [a, ...a.pozostale];
+  const suma = (f: (w: Wariant) => number) =>
+    wszystkie.reduce((s, x) => s + (x.wynik.warianty[0] ? f(x.wynik.warianty[0]) : 0), 0);
+  return [
+    `Powyżej największa część terenu (${a.teren.nazwa}). Pozostałe, liczone osobno:`,
+    ...a.pozostale.map((x) => {
+      const w = x.wynik.warianty[0];
+      return `- ${x.teren.nazwa} (${pl(x.teren.dzialka.powierzchnia)} m²): ${w ? `${pl(w.powierzchnie.pum)} m² PUM, ${w.mieszkania} ${w.bryly.some((b) => b.lokale) ? 'dom.' : 'mieszk.'} [analiza ${x.id}]` : (x.wynik.uwagi[0] ?? 'nic się nie mieści')}`;
+    }),
+    `Razem w najlepszych wariantach: ${pl(suma((w) => w.powierzchnie.pum))} m² PUM, ${suma((w) => w.mieszkania)} lokali.`,
+  ];
 }
 
 export function opisTransakcji(t: Transakcja[], rodzaj: string, promien: number, od: string, ile: number): string {

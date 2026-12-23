@@ -62,16 +62,22 @@ export interface OpcjePaskow {
   przesuniecie: number;
   /** Od którego końca liczyć i który koniec trzymać przy skracaniu. */
   kotwica: 0 | 1;
+  /** Obszar dla ścian bez okien: szczyty mogą wejść w niego metr dalej niż elewacje z oknami. */
+  slepySzczyt?: Obszar;
 }
 
 /** Równoległe budynki ustawione co `glebokosc + odstep`. */
 export function paski(obszar: Obszar, o: OpcjePaskow): Skrzydlo[] {
   const q = obrocObszar(obszar, -o.kat);
+  const slepy = o.slepySzczyt && obrocObszar(o.slepySzczyt, -o.kat);
   const b = ramkaObszaru(q);
   const wynik: Skrzydlo[] = [];
   let grupa = 0;
   for (let y = b.minY + o.przesuniecie; y + o.glebokosc <= b.maxY + 1e-6; y += o.glebokosc + o.odstep) {
-    for (const [a, c] of przedzialyPasa(q, y, o.glebokosc)) {
+    const dlaSlepych = slepy ? przedzialyPasa(slepy, y, o.glebokosc) : [];
+    for (const [a0, c0] of przedzialyPasa(q, y, o.glebokosc)) {
+      const s = dlaSlepych.find(([p, k]) => p <= a0 + 1e-6 && k >= c0 - 1e-6);
+      const [a, c] = s ? [Math.max(s[0], a0 - 1), Math.min(s[1], c0 + 1)] : [a0, c0];
       const dostepne = c - a;
       if (dostepne < o.minDlugosc) continue;
       // Domy mają stałą długość, więc liczymy, ile się mieści. Bloki dzielimy dopiero, gdy są za długie.

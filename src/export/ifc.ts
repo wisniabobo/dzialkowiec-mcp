@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import type { Analiza } from '../analiza.js';
+import { pietra } from '../engine/pietra.js';
 import type { Wariant } from '../engine/typy.js';
 import { type Pierscien, polePierscienia } from '../geo/geometria.js';
 import { ZASTRZEZENIE } from '../tools/tekst.js';
@@ -64,7 +65,7 @@ export function ifc(a: Analiza, w: Wariant | undefined): string {
     e('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)'),
   ];
   const jednostki = e(`IFCUNITASSIGNMENT((${jedn.join(',')}))`);
-  const nazwa = a.teren.ewid.map((x) => x.id).join(' + ');
+  const nazwa = a.teren.nazwa;
   const projekt = e(
     `IFCPROJECT('${guid()}',${hist},${t(`Koncepcja: działka ${nazwa}`)},${t(ZASTRZEZENIE)},$,$,$,(${kontekst}),${jednostki})`,
   );
@@ -117,17 +118,16 @@ export function ifc(a: Analiza, w: Wariant | undefined): string {
   const budynki = (w?.bryly ?? []).map((b, i) => {
     const m = miejsce(mTeren);
     const bud = e(`IFCBUILDING('${guid()}',${hist},${t(`Budynek ${i + 1}`)},$,$,${m},$,$,.ELEMENT.,$,$,$)`);
-    const hk = (b.wysokosc - 1) / b.kondygnacje;
-    const p = polePierscienia(b.rzut);
-    const kond = Array.from({ length: b.kondygnacje }, (_, k) => {
-      const z = 0.45 + k * hk;
+    const hk = b.wysokoscKondygnacji;
+    const kond = pietra(b).map(({ rzut }, k) => {
+      const z = b.cokol + k * hk;
       const mk = miejsce(m, z);
       const s = e(
         `IFCBUILDINGSTOREY('${guid()}',${hist},${t(k === 0 ? 'Parter' : `Piętro ${k}`)},$,$,${mk},$,$,.ELEMENT.,${r(z)})`,
       );
-      const el = element(`Kondygnacja ${k + 1}`, mk, bryla(b.rzut, hk), 'bryła kondygnacji');
+      const el = element(`Kondygnacja ${k + 1}`, mk, bryla(rzut, hk), 'bryła kondygnacji');
       ilosci(el, 'BaseQuantities', [
-        ['GrossFloorArea', 'AREA', p],
+        ['GrossFloorArea', 'AREA', polePierscienia(rzut)],
         ['Height', 'LENGTH', hk],
       ]);
       zawiera(s, [el]);

@@ -134,6 +134,48 @@ export class Siatka {
     return { d, skad };
   }
 
+  /** Pola, do których da się dojść od zbioru startowego (samo „czy”, bez odległości, więc szybciej). */
+  osiagalne(start: Iterable<number>, przejezdne: Uint8Array): Uint8Array {
+    const n = this.w * this.h;
+    const m = new Uint8Array(n);
+    const kolejka = new Int32Array(n);
+    let koniec = 0;
+    for (const i of start)
+      if (!m[i]) {
+        m[i] = 1;
+        kolejka[koniec++] = i;
+      }
+    for (let a = 0; a < koniec; a++) {
+      const i = kolejka[a] as number;
+      const x = i % this.w;
+      const lewo = x > 0;
+      const prawo = x < this.w - 1;
+      for (let d = -this.w; d <= this.w; d += this.w) {
+        const s = i + d;
+        if (s < 0 || s >= n) continue;
+        for (let e = lewo ? -1 : 0; e <= (prawo ? 1 : 0); e++) {
+          const j = s + e;
+          if (m[j] || !przejezdne[j]) continue;
+          m[j] = 1;
+          kolejka[koniec++] = j;
+        }
+      }
+    }
+    return m;
+  }
+
+  /** Zakres pól, których środki leżą w prostokącie [x0, x1) × [y0, y1). */
+  zakres(r: Prostokat): [number, number, number, number] {
+    const f = (v: number, min: number) => Math.ceil((v - min) / this.pole - 0.5 - 1e-9);
+    const g = (v: number, min: number) => Math.floor((v - min) / this.pole - 0.5 + 1e-9) + 1;
+    return [
+      Math.max(0, f(r.minX, this.ramka.minX)),
+      Math.max(0, f(r.minY, this.ramka.minY)),
+      Math.min(this.w, g(r.maxX, this.ramka.minX)),
+      Math.min(this.h, g(r.maxY, this.ramka.minY)),
+    ];
+  }
+
   /** Ścieżka od pola `cel` do zbioru startowego, wygładzona „po linii wzroku”. */
   sciezka(cel: number, skad: Int32Array, przejezdne: Uint8Array): Punkt[] {
     const pola = [cel];

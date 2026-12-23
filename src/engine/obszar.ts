@@ -7,6 +7,10 @@ export interface WarunkiObszaru {
   kondygnacje: number;
   wielorodzinny: boolean;
   liniaZabudowy?: number;
+  /** Ściana bez okien może stać metr bliżej granicy (§ 11 ust. 1 i 2). */
+  slepa?: boolean;
+  /** Bez linii zabudowy w planie budynek może stać przy samej granicy z drogą (§ 11 ust. 7). */
+  przyDrodze?: boolean;
 }
 
 /** Odsunięcie od drogi, gdy plan nie podaje linii zabudowy: ostrożne założenie projektowe [m]. */
@@ -14,12 +18,14 @@ export const DOMYSLNA_LINIA_ZABUDOWY = 5;
 
 /** Ile metrów i dlaczego trzeba odsunąć ścianę z oknami od danego boku działki. */
 export function odsuniecie(b: Bok, w: WarunkiObszaru): { metry: number; powod: string } {
-  const zwykle = WT.odlegloscOdGranicy({ ...w, okna: true });
+  const zwykle = WT.odlegloscOdGranicy({ ...w, okna: !w.slepa });
   switch (b.sasiedztwo) {
     case 'droga':
       return w.liniaZabudowy !== undefined
         ? { metry: w.liniaZabudowy, powod: 'linia zabudowy z planu' }
-        : { metry: DOMYSLNA_LINIA_ZABUDOWY, powod: 'założenie: brak linii zabudowy w danych' };
+        : w.przyDrodze
+          ? { metry: 0.5, powod: WT.PODSTAWY.granicaDroga }
+          : { metry: DOMYSLNA_LINIA_ZABUDOWY, powod: 'założenie: brak linii zabudowy w danych' };
     case 'las':
       return { metry: WT.POZAR.odLasu, powod: WT.PODSTAWY.las };
     case 'kolej':

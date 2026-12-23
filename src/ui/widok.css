@@ -357,6 +357,15 @@ h2 {
 b {
   font-weight: 600;
 }
+.opis > section.chwyty {
+  grid-column: 1 / -1;
+  order: -1;
+  border-left: 0;
+  border-bottom: 1px solid var(--linia);
+}
+.opis .chwyty li {
+  padding-left: 0;
+}
 .opis li.plus b {
   white-space: nowrap;
   font-weight: 600;

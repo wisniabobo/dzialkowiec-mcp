@@ -15,7 +15,7 @@ function teren(obrys: Pierscien, budynek: Pierscien, miejsca: number, mieszkania
   const t = zaplanujTeren({
     dzialka: d,
     zabudowa: 'wielorodzinna',
-    bryly: [{ rzut, kondygnacje: 4, wysokosc: 13, glebokosc: 14 }],
+    bryly: [{ rzut, kondygnacje: 4, wysokosc: 13, glebokosc: 14, cokol: 0.45, wysokoscKondygnacji: 3 }],
     kat: 0,
     otoczenie: { budynki: [], drogi: [] },
     parkowanie: 'naziemne',

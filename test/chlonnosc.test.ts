@@ -72,12 +72,25 @@ function sprawdz(d: Dzialka, w: Wariant, u: Ustalenia, zabudowa: Zabudowa) {
   if (u.intensywnosc) expect(w.powierzchnie.calkowita).toBeLessThanOrEqual(u.intensywnosc * A * 1.0001);
   if (u.zabudowa) expect(w.powierzchnie.zabudowy).toBeLessThanOrEqual(u.zabudowa * A * 1.0001);
   if (u.wysokosc) for (const b of w.bryly) expect(b.wysokosc).toBeLessThanOrEqual(u.wysokosc);
+  const maks = w.id === 'MAKS';
   for (const bok of d.boki) {
     const n = w.bryly[0]?.kondygnacje ?? 1;
-    const ma = odsuniecie(bok, { kondygnacje: n, wielorodzinny }).metry;
+    const zOknami = odsuniecie(bok, { kondygnacje: n, wielorodzinny, przyDrodze: maks }).metry;
+    const bezOkien = bok.sasiedztwo === 'droga' ? zOknami : wielorodzinny && n > 4 ? 4 : 3;
     for (let i = 1; i < bok.punkty.length; i++) {
       const [a, b] = [bok.punkty[i - 1], bok.punkty[i]] as [Pierscien[0], Pierscien[0]];
-      for (const q of w.bryly) expect(odlegloscObszarow([q.rzut], [[a, b, b]])).toBeGreaterThan(ma - 0.05);
+      for (const q of w.bryly) {
+        expect(odlegloscObszarow([q.rzut], [[a, b, b]])).toBeGreaterThan((maks ? bezOkien : zOknami) - 0.05);
+        if (!maks) continue;
+        // Długa elewacja ma okna, więc zwrócona w stronę granicy musi trzymać pełną odległość.
+        q.rzut.forEach((p, j) => {
+          const k = q.rzut[(j + 1) % q.rzut.length] as Pierscien[0];
+          const [L, M] = [Math.hypot(k.x - p.x, k.y - p.y), Math.hypot(b.x - a.x, b.y - a.y)];
+          const rownolegla = Math.abs((k.x - p.x) * (b.x - a.x) + (k.y - p.y) * (b.y - a.y)) > 0.95 * L * M;
+          if (L > q.glebokosc + 1 && rownolegla)
+            expect(odlegloscObszarow([[p, k, k]], [[a, b, b]])).toBeGreaterThan(zOknami - 0.05);
+        });
+      }
     }
   }
   const stanowiska = w.teren.parkingi.flatMap((p) => p.stanowiska);

@@ -1,4 +1,5 @@
 import type { Analiza } from '../analiza.js';
+import { pietra } from '../engine/pietra.js';
 import type { Wariant } from '../engine/typy.js';
 import { doPuwg } from '../geo/dzialka.js';
 import { type Obszar, type Pierscien, type Punkt, punktWewnetrzny } from '../geo/geometria.js';
@@ -144,8 +145,7 @@ export function dxf(a: Analiza, w: Wariant | undefined): Buffer {
   for (const r of a.teren.osm?.drogi ?? []) polilinia(r.linia, 'DROGI', { zamknieta: false });
   for (const q of w?.bryly ?? []) {
     polilinia(q.rzut, 'BUDYNKI', { grubosc: q.wysokosc });
-    const hk = (q.wysokosc - 1) / q.kondygnacje;
-    for (let i = 0; i <= q.kondygnacje; i++) polilinia(q.rzut, 'KONDYGNACJE', { z: 0.45 + i * hk });
+    for (const p of pietra(q)) polilinia(p.rzut, 'KONDYGNACJE', { z: p.z1 });
     tekst(punktWewnetrzny([q.rzut]), `${q.kondygnacje} kond., ${q.wysokosc.toFixed(1).replace('.', ',')} m`, 1.4);
   }
   const t = w?.teren;
@@ -178,7 +178,7 @@ export function dxf(a: Analiza, w: Wariant | undefined): Buffer {
   const lewo = Math.min(...d.obrys.flat().map((p) => p.x));
   tekst(
     { x: lewo, y: dol - 6 },
-    `${a.teren.ewid.map((e) => e.id).join(' + ')}   ${w ? `${w.nazwa}, PUM ${Math.round(w.powierzchnie.pum)} m²` : ''}`,
+    `${a.teren.nazwa}   ${w ? `${w.nazwa}, PUM ${Math.round(w.powierzchnie.pum)} m²` : ''}`,
     1.6,
   );
   tekst({ x: lewo, y: dol - 9 }, ZASTRZEZENIE, 1.1);

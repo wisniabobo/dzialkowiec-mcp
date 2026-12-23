@@ -355,7 +355,7 @@ function pokaz(d: Scena) {
   <div class="dzien"><output id="godzina"></output><input type="range" id="slonce" min="-5" max="5" step="0.1" value="2.2" aria-label="Godzina w dniu równonocy"></div>
 </div>
 <div class="bok"><dl class="tabelka" id="tabelka"></dl><div class="opis" id="opis"></div>${limity(d)}</div>
-<footer class="stopka"><strong>${esc(d.zastrzezenie)}</strong> Koncepcja, dokładność ok. ±10%. Przepisy: Dz.U. 2026 poz. 1579. Dane: GUGiK, © współtwórcy OpenStreetMap.</footer>`;
+<footer class="stopka"><strong>${esc(d.zastrzezenie)}</strong> ${esc(d.dokladnosc)} Przepisy: Dz.U. 2026 poz. 1579. Dane: GUGiK, © współtwórcy OpenStreetMap.</footer>`;
 
   const el = document.getElementById('scena') as HTMLElement;
   try {
@@ -452,6 +452,11 @@ function wariant(i: number) {
       ? `<h2>Co dałaby zmiana</h2><ul>${scena.dzwignie.map((q) => `<li class="plus"><span>${esc(q.zmiana)}</span><b>+${pl(q.pum)} m²</b></li>`).join('')}</ul>`
       : ''
   }</section>
+${
+  w.chwyty.length
+    ? `<section class="chwyty"><h2>Skąd te dodatkowe metry</h2><ul>${w.chwyty.map((q) => `<li>${esc(q.co)}<small>${esc(q.podstawa)}. Haczyk: ${esc(q.haczyk)}.</small></li>`).join('')}</ul></section>`
+    : ''
+}
 <section><h2>${problemy.length ? 'Do rozwiązania' : 'Bez uwag'}</h2>${problemy.length ? `<ul>${problemy.map(li).join('')}</ul>` : ''}<details><summary>Spełnione warunki: ${dobre.length}</summary><ul>${dobre.map(li).join('')}</ul></details></section>`;
 }
 

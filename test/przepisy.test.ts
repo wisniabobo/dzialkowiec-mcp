@@ -50,9 +50,10 @@ describe('warunki techniczne 2026', () => {
 describe('wysokość a kondygnacje', () => {
   it('liczba kondygnacji nigdy nie daje budynku wyższego niż limit', () => {
     for (let h = 5; h <= 55; h += 0.5) {
-      const n = kondygnacjeZWysokosci(h, 3);
-      expect(wysokoscBudynku(n, 3)).toBeLessThanOrEqual(h + 1e-9);
-      expect(wysokoscBudynku(n + 1, 3)).toBeGreaterThan(h);
+      const p = { wysokoscKondygnacji: 3, maks: false };
+      const n = kondygnacjeZWysokosci(h, p);
+      expect(wysokoscBudynku(n, p)).toBeLessThanOrEqual(h + 1e-9);
+      expect(wysokoscBudynku(n + 1, p)).toBeGreaterThan(h);
     }
   });
 });

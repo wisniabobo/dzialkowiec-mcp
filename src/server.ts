@@ -70,8 +70,10 @@ const bezpiecznie =
 const dzialka = z
   .string()
   .min(3)
-  .max(400)
-  .describe('Identyfikator (141201_1.0001.6509), kilka po przecinku, „obręb numer”, adres albo „szer, dł”');
+  .max(20_000)
+  .describe(
+    'Jedna albo dowolnie wiele działek: 141201_1.0001.6509, 6510, 6512-6530 (zakres), 123/* (wszystkie podziały), „obręb numery”, adresy po średniku albo „szer, dł”',
+  );
 const zabudowa = z.enum(['wielorodzinna', 'szeregowa', 'blizniacza', 'jednorodzinna']);
 
 const parametry = {
@@ -118,7 +120,7 @@ async function znajdz(q: string): Promise<A.Teren> {
       `${t.opis}. Podaj identyfikator: ${t.kandydaci.map((k) => `${k.id} (${k.gmina}, pow. ${k.powiat})`).join('; ')}`,
       300,
     );
-  return A.wczytaj(t.idy);
+  return A.wczytaj(t.wybor);
 }
 
 async function policzDla(t: A.Teren, p: Parametry): Promise<A.Analiza> {
@@ -253,6 +255,7 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
         T.opisDzialki(t),
         '',
         T.opisPlanu(plan),
+        T.opisCzasuPozwolenia(t.ewid[0]?.id),
         '',
         T.opisZagrozen(zag),
         T.nieSprawdzone(),
@@ -446,7 +449,7 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
       const nazwa = `${a.teren.ewid[0]?.id.replace(/[^\w.-]/g, '-') ?? 'dzialka'}_${a.id}`;
       const zapisane = await o.zapisz(nazwa, pliki);
       const w = tekst(
-        `Gotowe pliki dla ${a.teren.ewid.map((e) => e.id).join(', ')}:`,
+        `Gotowe pliki dla ${a.teren.nazwa}:`,
         ...zapisane.map((f) => `- ${f.nazwa}: ${f.uri}`),
         'Raport otwiera się w przeglądarce; PDF powstaje przez Drukuj → Zapisz jako PDF.',
       );

@@ -144,8 +144,9 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
     );
   for (const q of w?.bryly ?? []) {
     c.push(
-      `<path d="${sciezka([q.rzut])}" fill="#fff"/><path d="${sciezka([q.rzut])}" fill="url(#szraf)" stroke="${BARWY.tusz}" stroke-width="2.1" stroke-linejoin="miter"/>`,
+      `<path d="${sciezka([q.rzut])}" fill="${q.zielonyDach ? BARWY.zielen : '#fff'}"/><path d="${sciezka([q.rzut])}" fill="url(#szraf)" stroke="${BARWY.tusz}" stroke-width="2.1" stroke-linejoin="miter"/>`,
     );
+    if (q.cofnieta) c.push(`<path d="${sciezka([q.cofnieta])}" fill="none" stroke="${BARWY.tusz}" stroke-width=".9"/>`);
     const p = punktWewnetrzny([q.rzut]);
     const R = Math.max(pismo * 1.05, Math.min(pismo * 1.7, 4.4 * s));
     const opis = rzymska(q.kondygnacje);

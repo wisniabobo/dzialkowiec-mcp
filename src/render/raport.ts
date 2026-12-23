@@ -72,7 +72,7 @@ export function raport(d: DaneRaportu): string {
   const t = a.teren;
   const w = c.warianty[0];
   const e = t.ewid[0];
-  const id = t.ewid.map((x) => x.id).join(' + ');
+  const id = t.nazwa;
   const domy = c.zabudowa !== 'wielorodzinna';
   const data = new Date().toLocaleDateString('pl-PL', { day: 'numeric', month: 'long', year: 'numeric' });
   const problemy = zagrozenia.filter((z) => z.poziom !== 'ok');

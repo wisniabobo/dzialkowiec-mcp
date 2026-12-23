@@ -1,6 +1,6 @@
 import type { Obszar } from '../geo/geometria.js';
 import * as WT from '../law/wt.js';
-import { type DaneBryly, daneBryly, MODEL, powierzchnieBryly, zsumuj } from './pum.js';
+import { type DaneBryly, daneBryly, liczbaKlatek, MODEL, powierzchnieBryly, zsumuj } from './pum.js';
 import type { Ograniczenie, Parkowanie, Powierzchnie, Zabudowa } from './typy.js';
 import { rzuty, type Skrzydlo, skroc } from './uklad.js';
 
@@ -23,6 +23,8 @@ export interface Program {
   srednieMieszkanie: number;
   wysokoscKondygnacji: number;
   parterUslugowy: boolean;
+  /** Wariant maksymalny: oszczędny rzut, zielony dach, garaż po granicę, pełna ostatnia kondygnacja. */
+  maks: boolean;
 }
 
 /** Powierzchnia terenu na jedno miejsce razem z drogą manewrową i dojazdem [m²]. */
@@ -50,12 +52,31 @@ export interface Stan {
   naruszenia: Ograniczenie[];
 }
 
-export const wysokoscBudynku = (n: number, wysokoscKondygnacji: number): number =>
-  // 0,45 m cokołu nad terenem i 0,55 m stropodachu z attyką.
-  1 + n * wysokoscKondygnacji;
+/** Ile budynek wystaje ponad same kondygnacje: cokół nad terenem i stropodach [m]. */
+export const naddatek = (maks: boolean) => (maks ? { cokol: 0.15, dach: 0.45 } : { cokol: 0.45, dach: 0.55 });
+type Wysokosci = Pick<Program, 'wysokoscKondygnacji' | 'maks'>;
 
-export const kondygnacjeZWysokosci = (h: number, wysokoscKondygnacji: number): number =>
-  Math.max(1, Math.floor((h - 1) / wysokoscKondygnacji + 1e-6));
+export const wysokoscBudynku = (n: number, p: Wysokosci): number => {
+  const { cokol, dach } = naddatek(p.maks);
+  return cokol + dach + n * p.wysokoscKondygnacji;
+};
+
+export const kondygnacjeZWysokosci = (h: number, p: Wysokosci): number => {
+  const { cokol, dach } = naddatek(p.maks);
+  return Math.max(1, Math.floor((h - cokol - dach) / p.wysokoscKondygnacji + 1e-6));
+};
+
+/** Dach płaski mieści zieleń na ok. 70% powierzchni; do bilansu liczy się połowa (UPZP art. 2 pkt 28). */
+export const ZIELONY_DACH = 0.7;
+/** Połowa zielonego dachu, ale tylko tyle, ile brakuje do limitu [m²]. */
+export const zielenNaDachu = (maks: boolean, zabudowa: number, brakuje: number): number =>
+  maks ? Math.max(0, Math.min(0.5 * ZIELONY_DACH * zabudowa, brakuje)) : 0;
+
+/** Do 20 mieszkań nie trzeba placu zabaw (§ 33). Przy 21–24 opłaca się zrobić 20 trochę większych. */
+const ileMieszkan = (pum: number, srednie: number, maks: boolean): number => {
+  const m = Math.floor(pum / srednie);
+  return maks && m > 20 && m <= 24 ? 20 : m;
+};
 
 export function liczbaMiejsc(l: Limity, mieszkania: number, p: Powierzchnie): number {
   const mieszkaniowe = l.miejscNa100m2 > 0 ? (p.pum / 100) * l.miejscNa100m2 : mieszkania * l.miejscNaMieszkanie;
@@ -69,15 +90,22 @@ export function policzStan(skrzydla: Skrzydlo[], n: number, l: Limity, pr: Progr
   const wielorodzinna = pr.zabudowa === 'wielorodzinna';
   const glebokosc = skrzydla[0]?.glebokosc ?? 12;
   const bryly: DaneBryly[] = obrysy.map((r) => {
-    const b = daneBryly(r, glebokosc, n);
+    const b = daneBryly(r, glebokosc, n, { cofnieta: wielorodzinna && !pr.maks && n >= MODEL.cofnietaOd });
     return { ...b, lokale: liczbaDomow(pr.zabudowa, b.dlugosc) };
   });
   const podziemie = wielorodzinna && parkowanie === 'podziemne';
   const powierzchnie = zsumuj(
-    bryly.map((b) => powierzchnieBryly(b, { zabudowa: pr.zabudowa, podziemie, parterUslugowy: pr.parterUslugowy })),
+    bryly.map((b) =>
+      powierzchnieBryly(b, {
+        zabudowa: pr.zabudowa,
+        podziemie,
+        parterUslugowy: pr.parterUslugowy,
+        oszczedny: pr.maks,
+      }),
+    ),
   );
   const mieszkania = wielorodzinna
-    ? Math.floor(powierzchnie.pum / pr.srednieMieszkanie)
+    ? ileMieszkan(powierzchnie.pum, pr.srednieMieszkanie, pr.maks)
     : bryly.reduce((s, b) => s + (b.lokale ?? 1), 0);
   const miejsca = liczbaMiejsc(l, mieszkania, powierzchnie);
 
@@ -85,12 +113,12 @@ export function policzStan(skrzydla: Skrzydlo[], n: number, l: Limity, pr: Progr
   let poziomyGarazu = 0;
   let zielen: number;
   if (wielorodzinna) {
-    const klatki = bryly.reduce((s, b) => s + Math.max(1, Math.round(b.dlugosc / MODEL.metryNaKlatke)), 0);
+    const klatki = bryly.reduce((s, b) => s + Math.round(liczbaKlatek(b.dlugosc, pr.maks)), 0);
     const plac = WT.placZabaw(mieszkania);
     const wspolne = klatki * TEREN.dojscieNaKlatke + TEREN.odpady + plac * 0.8;
     if (podziemie) {
       const potrzeba = miejsca * TEREN.miejscePodziemne;
-      const maks = A * 0.82;
+      const maks = A * (pr.maks ? 0.95 : 0.82);
       poziomyGarazu = potrzeba <= maks * 0.75 ? 1 : potrzeba <= maks * 1.7 ? 2 : 3;
       garaz = Math.min(maks, potrzeba / poziomyGarazu);
       const pozaBudynkiem = Math.max(0, garaz - powierzchnie.zabudowy * 0.95);
@@ -106,6 +134,8 @@ export function policzStan(skrzydla: Skrzydlo[], n: number, l: Limity, pr: Progr
     const naDom = pr.zabudowa === 'szeregowa' ? TEREN.naDomSzeregowy : TEREN.naDomWolny;
     zielen = Math.max(0, A - powierzchnie.zabudowy - mieszkania * naDom) / A;
   }
+
+  zielen += zielenNaDachu(pr.maks && wielorodzinna, powierzchnie.zabudowy, (l.zielen - zielen) * A) / A;
 
   const naruszenia: Ograniczenie[] = [];
   const eps = 1e-6;

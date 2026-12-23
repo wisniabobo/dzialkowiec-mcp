@@ -20,7 +20,7 @@ import {
   suma,
 } from '../geo/geometria.js';
 import * as WT from '../law/wt.js';
-import { MODEL } from './pum.js';
+import { liczbaKlatek } from './pum.js';
 import { Siatka } from './siatka.js';
 import { godzinySlonca, type PozycjaSlonca, przeszkoda } from './slonce.js';
 import type { BilansTerenu, Bryla, GrupaMiejsc, Otoczenie, Parkowanie, Zabudowa, Zagospodarowanie } from './typy.js';
@@ -41,6 +41,8 @@ export interface DaneTerenu {
   /** Słońce w oknie ±4 h (§ 33 ust. 3). */
   sloncePlacu: PozycjaSlonca[];
   srodmiejska: boolean;
+  /** Wariant maksymalny: garaż dochodzi niemal do granicy (§ 11 ust. 6), a klatek jest mniej. */
+  maks?: boolean;
 }
 
 export interface WynikTerenu {
@@ -52,6 +54,10 @@ export interface WynikTerenu {
 }
 
 interface ModulParkingu {
+  /** Przekrój: 0 = dwa rzędy, 1 = rząd nad drogą manewrową, 2 = rząd pod nią. */
+  typ: 0 | 1 | 2;
+  /** Rzędy biegną wzdłuż osi y zamiast x. */
+  obrocony: boolean;
   miejsc: number;
   w: number;
   h: number;
@@ -69,6 +75,8 @@ const obrocModul = (m: ModulParkingu): ModulParkingu => {
   // Zamiana osi (x, y) → (y, x) z odwróceniem kolejności, żeby zachować kierunek obrysu.
   const z = (r: Pierscien) => r.map((p) => ({ x: p.y, y: p.x })).reverse();
   return {
+    typ: m.typ,
+    obrocony: true,
     miejsc: m.miejsc,
     w: m.h,
     h: m.w,
@@ -88,6 +96,8 @@ const wjazdy = (dl: number, y0: number, wolnyBok?: number): Punkt[] => {
   return [{ x: -PRZED, y }, { x: dl + PRZED, y }, ...bok];
 };
 const pojedynczy = (k: number): ModulParkingu => ({
+  typ: 1,
+  obrocony: false,
   miejsc: k,
   w: k * S.szerokosc,
   h: S.dlugosc + S.manewrowa,
@@ -97,11 +107,14 @@ const pojedynczy = (k: number): ModulParkingu => ({
 });
 const pojedynczyDol = (k: number): ModulParkingu => ({
   ...pojedynczy(k),
+  typ: 2,
   stanowiska: rzad(k, 0),
   manewrowa: prostokat(0, S.dlugosc, k * S.szerokosc, S.dlugosc + S.manewrowa),
   wjazdy: wjazdy(k * S.szerokosc, S.dlugosc, S.dlugosc + S.manewrowa + PRZED),
 });
 const podwojny = (k: number): ModulParkingu => ({
+  typ: 0,
+  obrocony: false,
   miejsc: 2 * k,
   w: k * S.szerokosc,
   h: 2 * S.dlugosc + S.manewrowa,
@@ -109,6 +122,19 @@ const podwojny = (k: number): ModulParkingu => ({
   manewrowa: prostokat(0, S.dlugosc, k * S.szerokosc, S.dlugosc + S.manewrowa),
   wjazdy: wjazdy(k * S.szerokosc, S.dlugosc),
 });
+
+/** Pasy przekroju parkingu [od, do] w metrach: gdzie stoją auta, a gdzie jest droga manewrowa. */
+const PRZEKROJE: { auta: [number, number][]; jazda: [number, number] }[] = [
+  {
+    auta: [
+      [0, S.dlugosc],
+      [S.dlugosc + S.manewrowa, 2 * S.dlugosc + S.manewrowa],
+    ],
+    jazda: [S.dlugosc, S.dlugosc + S.manewrowa],
+  },
+  { auta: [[S.manewrowa, S.manewrowa + S.dlugosc]], jazda: [0, S.manewrowa] },
+  { auta: [[0, S.dlugosc]], jazda: [S.dlugosc, S.dlugosc + S.manewrowa] },
+];
 
 const DUZE = [20, 15, 12, 10, 8, 6].map(podwojny);
 const MALE = [
@@ -220,30 +246,60 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   let odpady: Pierscien | undefined;
   let rekreacja: Pierscien | undefined;
 
+  /**
+   * Jak długi rząd (w polach) zmieści się od danego pola w prawo albo, dla modułu obróconego, w górę.
+   * Jeden przebieg po siatce obsługuje wszystkie długości modułu o tym samym przekroju.
+   */
+  const dlugosciRzedow = (typ: 0 | 1 | 2, obrocony: boolean, auta: Uint8Array, jazda: Uint8Array) => {
+    const { auta: pasyAut, jazda: pasJazdy } = PRZEKROJE[typ] as (typeof PRZEKROJE)[number];
+    const naPola = ([od, doo]: [number, number]) =>
+      [Math.floor(od / c + 1e-6), Math.ceil(doo / c - 1e-6)] as [number, number];
+    const pasy = [...pasyAut.map((p) => ({ p: naPola(p), m: auta })), { p: naPola(pasJazdy), m: jazda }];
+    const glebokosc = Math.max(...pasy.map((q) => q.p[1]));
+    // Wzdłuż osi modułu biegnie `i`, w poprzek `j`; dla obróconego zamieniają się rolami.
+    const [n, m, krokI, krokJ] = obrocony ? [g.h, g.w, g.w, 1] : [g.w, g.h, 1, g.w];
+    const t = new Int16Array(ile);
+    const wolne = pasy.map(({ m: maska }) => {
+      // Ile kolejnych wolnych pól w poprzek, licząc od danego w stronę rosnącego j.
+      const w = new Int16Array(ile);
+      for (let i = 0; i < n; i++) {
+        let ciag = 0;
+        for (let j = m - 1; j >= 0; j--) {
+          const q = i * krokI + j * krokJ;
+          ciag = maska[q] ? ciag + 1 : 0;
+          w[q] = ciag;
+        }
+      }
+      return w;
+    });
+    let maks = 0;
+    for (let j = 0; j + glebokosc <= m; j++) {
+      let ciag = 0;
+      for (let i = n - 1; i >= 0; i--) {
+        const q = i * krokI + j * krokJ;
+        let miesci = true;
+        for (let k = 0; k < pasy.length && miesci; k++) {
+          const [od, doo] = (pasy[k] as (typeof pasy)[number]).p;
+          miesci = ((wolne[k] as Int16Array)[q + od * krokJ] as number) >= doo - od;
+        }
+        ciag = miesci ? ciag + 1 : 0;
+        t[q] = ciag;
+        if (ciag > maks) maks = ciag;
+      }
+    }
+    return { t, maks };
+  };
+
   /** Najtańsze (najbliżej drogi) miejsce dla modułu. Zwraca lewy dolny róg w metrach. */
   const znajdz = (
     m: ModulParkingu,
-    stan: Int32Array,
-    jazda: Int32Array,
+    rzedy: { t: Int16Array; maks: number },
     zakazane: { m: ModulParkingu; x: number; y: number }[],
   ): { x: number; y: number; koszt: number } | null => {
     const w = pol(m.w);
     const h = pol(m.h);
-    const ms = m.stanowiska.reduce<{ minX: number; minY: number; maxX: number; maxY: number }[]>((acc, s) => {
-      const r = ramka(s);
-      const o = acc.find((q) => Math.abs(q.minY - r.minY) < 1e-6 && Math.abs(q.maxY - r.maxY) < 1e-6);
-      const p = acc.find((q) => Math.abs(q.minX - r.minX) < 1e-6 && Math.abs(q.maxX - r.maxX) < 1e-6);
-      if (o && m.w >= m.h * 0 && Math.abs(o.maxX - r.minX) < 1e-6) o.maxX = r.maxX;
-      else if (p && Math.abs(p.maxY - r.minY) < 1e-6) p.maxY = r.maxY;
-      else acc.push({ ...r });
-      return acc;
-    }, []);
-    const pasy = ms.map((r) => ({
-      x: Math.floor(r.minX / c + 1e-6),
-      y: Math.floor(r.minY / c + 1e-6),
-      w: Math.ceil(r.maxX / c - 1e-6) - Math.floor(r.minX / c + 1e-6),
-      h: Math.ceil(r.maxY / c - 1e-6) - Math.floor(r.minY / c + 1e-6),
-    }));
+    const potrzeba = m.obrocony ? h : w;
+    if (rzedy.maks < potrzeba) return null;
     const mr = ramka(m.manewrowa);
     const man = {
       x: Math.floor(mr.minX / c + 1e-6),
@@ -252,7 +308,6 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
       h: Math.ceil(mr.maxY / c - 1e-6) - Math.floor(mr.minY / c + 1e-6),
     };
     const wjazdyPol = m.wjazdy.map((p) => ({ x: Math.floor(p.x / c), y: Math.floor(p.y / c) }));
-    const srodek = { x: man.x + (man.w >> 1), y: man.y + (man.h >> 1) };
     const omijane = zakazane.filter((z) => z.m === m);
     const dojazd = (x: number, y: number): number => {
       let k = Infinity;
@@ -272,12 +327,11 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
     let naj: { x: number; y: number; koszt: number } | null = null;
     for (let y = 0; y + h <= g.h; y++)
       for (let x = 0; x + w <= g.w; x++) {
-        if (!strefaJezdna[(y + srodek.y) * g.w + x + srodek.x]) continue;
+        if ((rzedy.t[y * g.w + x] as number) < potrzeba) continue;
         const k = dojazd(x, y);
         if (!(k < Infinity) || (naj && k >= naj.koszt)) continue;
         if (omijane.some((z) => Math.abs(z.x - x) * c < 3 && Math.abs(z.y - y) * c < 3)) continue;
-        if (!g.pelny(jazda, x + man.x, y + man.y, man.w, man.h)) continue;
-        if (pasy.every((p) => g.pelny(stan, x + p.x, y + p.y, p.w, p.h))) naj = { x, y, koszt: k };
+        naj = { x, y, koszt: k };
       }
     return naj && { x: g.ramka.minX + naj.x * c, y: g.ramka.minY + naj.y * c, koszt: naj.koszt };
   };
@@ -298,13 +352,13 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
     return o;
   };
   const najblizszePole = (dist: Float64Array, r: Pierscien): number => {
-    const m = ramka(r);
+    const [x0, y0, x1, y1] = g.zakres(ramka(r));
     let cel = -1;
-    for (let i = 0; i < ile; i++) {
-      if (!((dist[i] as number) < (cel < 0 ? Infinity : (dist[cel] as number)))) continue;
-      const p = g.srodek(i);
-      if (p.x >= m.minX && p.x <= m.maxX && p.y >= m.minY && p.y <= m.maxY) cel = i;
-    }
+    for (let y = y0; y < y1; y++)
+      for (let x = x0; x < x1; x++) {
+        const i = y * g.w + x;
+        if ((dist[i] as number) < (cel < 0 ? Infinity : (dist[cel] as number))) cel = i;
+      }
     return cel;
   };
   const zrodlaJazdy = (o: Uint8Array): number[] => {
@@ -314,13 +368,19 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   };
   const wszystkieDostepne = (): boolean => {
     const o = osieJazdy();
-    const { d: dist } = g.odleglosci(zrodlaJazdy(o), o);
-    return parkingi.every((p) => najblizszePole(dist, p.manewrowa) >= 0);
+    const m = g.osiagalne(zrodlaJazdy(o), o);
+    return parkingi.every((p) => {
+      const [x0, y0, x1, y1] = g.zakres(ramka(p.manewrowa));
+      for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (m[y * g.w + x]) return true;
+      return false;
+    });
   };
 
   const postawParking = (cel: number): number => {
     let zostalo = cel;
     const zakazane: { m: ModulParkingu; x: number; y: number }[] = [];
+    // Wolnego miejsca tylko ubywa, więc przekrój, który raz się nie zmieścił, można pominąć na dobre.
+    const wyczerpane = new Set<string>();
     let cofniecia = 0;
     for (let i = 0; i < 60 && zostalo > 0; i++) {
       let postawiono = false;
@@ -329,11 +389,18 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
         [MALE_O, strefaMala, false],
       ] as const) {
         if (duze && zostalo <= 12) continue;
-        const stan = g.prefiks(iloczyn(iloczyn(strefa, zajete), zakazStanowisk));
-        const jazda = g.prefiks(iloczyn(strefaJezdna, zajete));
+        const auta = iloczyn(iloczyn(strefa, zajete), zakazStanowisk);
+        const jazda = iloczyn(strefaJezdna, zajete);
+        const rzedy = new Map<number, ReturnType<typeof dlugosciRzedow>>();
         for (const m of moduly) {
           if (m.miejsc > zostalo + (duze ? 2 : 1)) continue;
-          const p = znajdz(m, stan, jazda, zakazane);
+          const klucz = m.typ * 2 + Number(m.obrocony);
+          const naZawsze = `${duze}/${klucz}`;
+          if (wyczerpane.has(naZawsze)) continue;
+          const r = rzedy.get(klucz) ?? dlugosciRzedow(m.typ, m.obrocony, auta, jazda);
+          rzedy.set(klucz, r);
+          if (r.maks < pol((duze ? 6 : 2) * S.szerokosc)) wyczerpane.add(naZawsze);
+          const p = znajdz(m, r, zakazane);
           if (!p) continue;
           const kopia = [zajete.slice(), zakazStanowisk.slice()] as const;
           const grupa = {
@@ -425,22 +492,19 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
       [1, 1.6, 0.625, 2.5, 0.4],
       (r) => {
         const b = ramka(r);
-        const probki = [
+        const probki: number[] = [];
+        for (const [u, v] of [
           [0.5, 0.5],
           [0.2, 0.2],
+          [0.8, 0.8],
           [0.8, 0.2],
           [0.2, 0.8],
-          [0.8, 0.8],
-        ].map(([u, v]) =>
-          godzinySlonca(
-            { x: b.minX + (b.maxX - b.minX) * (u as number), y: b.minY + (b.maxY - b.minY) * (v as number) },
-            0.1,
-            null,
-            przeszkody,
-            slonce,
-          ),
-        );
-        if (probki.filter((h) => h >= min).length < 3) return Infinity;
+        ] as const) {
+          const p = { x: b.minX + (b.maxX - b.minX) * u, y: b.minY + (b.maxY - b.minY) * v };
+          probki.push(godzinySlonca(p, 0.1, null, przeszkody, slonce));
+          // Trzy zacienione punkty z pięciu przekreślają miejsce, reszty nie trzeba sprawdzać.
+          if (probki.filter((h) => h < min).length >= 3) return Infinity;
+        }
         const srednia = probki.reduce((x, y) => x + y, 0) / probki.length;
         return -srednia * 4 + odleglosc({ x: b.minX, y: b.minY }, srodekZabudowy) * 0.1;
       },
@@ -483,7 +547,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   let garaz: Zagospodarowanie['garaz'];
   let wjazd: Pierscien | undefined;
   if (d.parkowanie === 'podziemne' && d.garaz > 0 && d.zabudowa === 'wielorodzinna') {
-    const maks = odsun(dzialka, -1.5);
+    const maks = odsun(dzialka, d.maks ? -0.5 : -1.5);
     const przy = (r: number) => przeciecie(odsun(budynki, r), maks);
     let dol = 0;
     let gora = 80;
@@ -628,11 +692,8 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
       for (let i = cel; i >= 0; i = skad[i] as number) zrodla.add(i);
     }
     const m = ramka(t.r);
-    for (let i = 0; i < ile; i++) {
-      if (!osie[i]) continue;
-      const p = g.srodek(i);
-      if (p.x > m.minX && p.x < m.maxX && p.y > m.minY && p.y < m.maxY) zrodla.add(i);
-    }
+    const [x0, y0, x1, y1] = g.zakres(m);
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) if (osie[y * g.w + x]) zrodla.add(y * g.w + x);
   }
   if (d.parkowanie === 'naziemne' && naziemne < d.miejsca)
     braki.push(`${d.miejsca - naziemne} z ${d.miejsca} miejsc postojowych`);
@@ -665,9 +726,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
       .sort((p, q) => odleglosc(q.a, q.b) - odleglosc(p.a, p.b))
       .slice(0, 2);
     const klatek =
-      d.zabudowa === 'wielorodzinna'
-        ? Math.max(1, Math.round(polePierscienia(r) / b.glebokosc / MODEL.metryNaKlatke))
-        : 0;
+      d.zabudowa === 'wielorodzinna' ? Math.round(liczbaKlatek(polePierscienia(r) / b.glebokosc, d.maks)) : 0;
     const wejscia = krawedzie.map((e) => {
       const L = odleglosc(e.a, e.b);
       const n = { x: (e.b.y - e.a.y) / L, y: -(e.b.x - e.a.x) / L };
@@ -731,7 +790,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   return {
     naziemne,
     braki,
-    bilans: { zielenGrunt, zielenStrop, utwardzone: pole(twardeNaDzialce), zabudowa },
+    bilans: { zielenGrunt, zielenStrop, zielenDach: 0, utwardzone: pole(twardeNaDzialce), zabudowa },
     teren: {
       parkingi: parkingi.map((p) => ({ stanowiska: p.stanowiska.map(Rn), manewrowa: Rn(p.manewrowa) })),
       dojazdy: obrocObszar(jezdnia, d.kat),

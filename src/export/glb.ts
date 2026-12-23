@@ -1,5 +1,6 @@
 import earcut from 'earcut';
 import type { Analiza } from '../analiza.js';
+import { pietra } from '../engine/pietra.js';
 import type { Wariant } from '../engine/typy.js';
 import { type Obszar, type Pierscien, type Punkt, polePierscienia } from '../geo/geometria.js';
 import { ZASTRZEZENIE } from '../tools/tekst.js';
@@ -70,13 +71,11 @@ export function glb(a: Analiza, w: Wariant | undefined): Buffer {
     b.bryla(`Sąsiad ${i + 1}`, 'sasiad', s.rzut, 0, s.wysokosc);
   });
   (w?.bryly ?? []).forEach((q, i) => {
-    const hk = (q.wysokosc - 1) / q.kondygnacje;
-    for (let k = 0; k < q.kondygnacje; k++) {
-      // Każda kondygnacja osobno, żeby dało się je chować i edytować.
-      const z0 = k === 0 ? 0 : 0.45 + k * hk;
-      const z1 = k === q.kondygnacje - 1 ? q.wysokosc : 0.45 + (k + 1) * hk;
-      b.bryla(`Budynek ${i + 1}, kondygnacja ${k + 1}`, 'budynek', [q.rzut], z0, z1);
-    }
+    // Każda kondygnacja osobno, żeby dało się je chować i edytować.
+    pietra(q).forEach((p, k) => {
+      b.bryla(`Budynek ${i + 1}, kondygnacja ${k + 1}`, 'budynek', [p.rzut], p.z0, p.z1);
+    });
+    if (q.zielonyDach) b.bryla(`Budynek ${i + 1}, zielony dach`, 'teren', [q.rzut], q.wysokosc, q.wysokosc + 0.15);
   });
   const t = w?.teren;
   if (t) {
@@ -141,7 +140,7 @@ export function glb(a: Analiza, w: Wariant | undefined): Buffer {
   const json = {
     asset: { version: '2.0', generator: 'Działkowiec MCP', copyright: 'Otoczenie: © współtwórcy OpenStreetMap, GUGiK' },
     scene: 0,
-    scenes: [{ name: a.teren.ewid.map((e) => e.id).join(' + '), nodes: b.siatki.map((_, i) => i) }],
+    scenes: [{ name: a.teren.nazwa, nodes: b.siatki.map((_, i) => i) }],
     nodes: b.siatki.map((s, i) => ({ mesh: i, name: s.nazwa })),
     meshes,
     materials: nazwyMat.map((m) => {

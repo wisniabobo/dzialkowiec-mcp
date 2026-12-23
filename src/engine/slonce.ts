@@ -96,12 +96,20 @@ export function godzinySlonca(
   const start = normalna ? { x: p.x + normalna.x * 0.05, y: p.y + normalna.y * 0.05 } : p;
   const krok = slonce.length > 1 ? (slonce[1] as PozycjaSlonca).godzina - (slonce[0] as PozycjaSlonca).godzina : 0;
   let suma = 0;
+  // Najdłuższy cień rzuca Słońce najniżej nad horyzontem; budynki poza jego zasięgiem można pominąć od razu.
+  const najnizej = slonce.reduce((m, s) => Math.min(m, s.tan), Infinity);
+  const blisko = przeszkody.filter((b) => {
+    const ponad = b.wysokosc - z;
+    if (ponad <= 0) return false;
+    const dx = Math.max(b.ramka.minX - p.x, 0, p.x - b.ramka.maxX);
+    const dy = Math.max(b.ramka.minY - p.y, 0, p.y - b.ramka.maxY);
+    return Math.hypot(dx, dy) < ponad / najnizej;
+  });
   for (const s of slonce) {
     if (normalna && s.dx * normalna.x + s.dy * normalna.y < minSin) continue;
     let cien = false;
-    for (const b of przeszkody) {
+    for (const b of blisko) {
       const ponad = b.wysokosc - z;
-      if (ponad <= 0) continue;
       const zasieg = ponad / s.tan;
       if (!trafiaWRamke(start, s.dx, s.dy, b.ramka, zasieg)) continue;
       if (promien(start, s.dx, s.dy, b.rzut) < zasieg) {
@@ -125,7 +133,9 @@ export function przesloniete(
   przeszkody: Przeszkoda[],
   srodmiejska: boolean,
 ): boolean {
-  const start = { x: p.x + normalna.x * 0.05, y: p.y + normalna.y * 0.05 };
+  // Promień zaczyna się 5 cm przed ścianą, żeby nie trafił w nią samą. Te 5 cm doliczamy z powrotem do odległości.
+  const PRZED = 0.05;
+  const start = { x: p.x + normalna.x * PRZED, y: p.y + normalna.y * PRZED };
   const zakres = 90 - WT.PRZESLANIANIE.katOdLica;
   const krok = 3;
   let wolny = 0;
@@ -138,7 +148,7 @@ export function przesloniete(
       return (
         wymagana > 0 &&
         trafiaWRamke(start, dx, dy, b.ramka, wymagana) &&
-        promien(start, dx, dy, b.rzut) < wymagana - 1e-6
+        promien(start, dx, dy, b.rzut) + PRZED < wymagana - 1e-6
       );
     });
     wolny = zaslania ? 0 : wolny + (a === -zakres ? 0 : krok);
@@ -195,19 +205,26 @@ export function zbadajSlonce(
   let dobra = 0;
   let razem = 0;
   let zaslonieta = 0;
+  let dlugoscElewacji = 0;
   const strony = new Map<string, { slaba: number; cala: number }>();
   const punkty: Naslonecznienie['punkty'] = [];
   for (const b of bryly)
     for (const p of punktyElewacji([b.rzut])) {
-      const h = godzinySlonca(p, OKNO_PARTERU, p.normalna, wszystko, slonce);
       const s = strony.get(p.strona) ?? { slaba: 0, cala: 0 };
-      s.cala += p.dlugosc;
-      razem += p.dlugosc;
-      if (h + 1e-6 >= wymagane) dobra += p.dlugosc;
-      else s.slaba += p.dlugosc;
+      // Im wyżej, tym więcej słońca, więc patrzymy na parter, środek i ostatnie piętro.
+      const poziomy = [...new Set([0, Math.floor((b.kondygnacje - 1) / 2), b.kondygnacje - 1])];
+      for (const k of poziomy) {
+        const h = godzinySlonca(p, OKNO_PARTERU + k * b.wysokoscKondygnacji, p.normalna, wszystko, slonce);
+        const waga = p.dlugosc / poziomy.length;
+        s.cala += waga;
+        razem += waga;
+        if (h + 1e-6 >= wymagane) dobra += waga;
+        else s.slaba += waga;
+        if (k === 0) punkty.push({ x: p.x, y: p.y, godziny: h });
+      }
       strony.set(p.strona, s);
+      dlugoscElewacji += p.dlugosc;
       if (przesloniete(p, OKNO_PARTERU, p.normalna, wszystko, srodmiejska)) zaslonieta += p.dlugosc;
-      punkty.push({ x: p.x, y: p.y, godziny: h });
     }
 
   let zbadani = 0;
@@ -240,7 +257,7 @@ export function zbadajSlonce(
     slabeStrony: [...strony].filter(([, v]) => v.slaba > v.cala * 0.5 && v.cala > 6).map(([k]) => k),
     sasiedziPogorszeni: pogorszeni,
     sasiedziZbadani: zbadani,
-    przeslonieteUdzial: razem ? zaslonieta / razem : 0,
+    przeslonieteUdzial: dlugoscElewacji ? zaslonieta / dlugoscElewacji : 0,
     sasiedziPrzeslonieci: przeslonieci,
     punkty,
   };

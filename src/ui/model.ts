@@ -342,39 +342,58 @@ export function modelWariantu(s: Scena, w: ScenaWariantu, k: Paleta): ModelWaria
   const nadbudowki: Egzemplarz[] = [];
   const zaslony: Mesh[] = [];
   for (const b of w.bryly) {
-    const q = bryla(b.r, b.h, mur);
-    zaslony.push(q);
-    g.add(q, new LineSegments(new EdgesGeometry(q.geometry, 20), kreska));
-    const hk = (b.h - 1) / b.n;
-    for (let i = 1; i <= b.n; i++) stropy.push(...petla(b.r, 0.45 + i * hk, 0.03));
-    b.r.forEach((p, i) => {
-      const e = b.r[(i + 1) % b.r.length] as XY;
-      const L = Math.hypot(e[0] - p[0], e[1] - p[1]);
-      if (L < 4) return;
-      const kat = Math.atan2(e[1] - p[1], e[0] - p[0]);
-      const n: XY = [(e[1] - p[1]) / L, -(e[0] - p[0]) / L];
-      const osi = Math.max(1, Math.floor((L - 1) / 3.3));
-      for (let o = 0; o < osi; o++) {
-        const t = (o + 0.5) / osi;
-        const x = p[0] + (e[0] - p[0]) * t;
-        const y = p[1] + (e[1] - p[1]) * t;
-        // Balkony od stron, na które świeci słońce, w co drugiej osi.
-        const balkon = n[1] < 0.35 && o % 2 === 0 && L > 9;
-        for (let f = 0; f < b.n; f++) {
-          const poziom = 0.45 + f * hk;
-          const wys = balkon && f > 0 ? 2.15 : 1.45;
-          okna.push({
-            p: [x + n[0] * 0.04, poziom + (balkon && f > 0 ? 1.12 : 1.55), -(y + n[1] * 0.04)],
-            kat,
-            skala: [balkon ? 2.2 : 1.5, wys, 0.08],
-          });
-          if (balkon && f > 0) {
-            balkony.push({ p: [x + n[0] * 0.72, poziom, -(y + n[1] * 0.72)], kat, skala: [3, 0.16, 1.4] });
-            balkony.push({ p: [x + n[0] * 1.4, poziom + 0.55, -(y + n[1] * 1.4)], kat, skala: [3, 1, 0.06] });
+    // Gdy ostatnia kondygnacja jest cofnięta, budynek to dwie bryły: trzon i nadbudowa z tarasem dookoła.
+    const dach = b.g ? b.c + (b.n - 1) * b.k : b.h;
+    const czesci: { r: Linia; z0: number; z1: number; od: number; doo: number }[] = [
+      { r: b.r, z0: 0, z1: dach, od: 0, doo: b.g ? b.n - 1 : b.n },
+      ...(b.g ? [{ r: b.g, z0: dach, z1: b.h, od: b.n - 1, doo: b.n }] : []),
+    ];
+    for (const cz of czesci) {
+      const q = bryla(cz.r, cz.z1 - cz.z0, mur, cz.z0);
+      zaslony.push(q);
+      g.add(q, new LineSegments(new EdgesGeometry(q.geometry, 20), kreska));
+      for (let i = cz.od + 1; i <= cz.doo; i++) stropy.push(...petla(cz.r, b.c + i * b.k, 0.03));
+      cz.r.forEach((p, i) => {
+        const e = cz.r[(i + 1) % cz.r.length] as XY;
+        const L = Math.hypot(e[0] - p[0], e[1] - p[1]);
+        if (L < 4) return;
+        const kat = Math.atan2(e[1] - p[1], e[0] - p[0]);
+        const n: XY = [(e[1] - p[1]) / L, -(e[0] - p[0]) / L];
+        const osi = Math.max(1, Math.floor((L - 1) / 3.3));
+        for (let o = 0; o < osi; o++) {
+          const t = (o + 0.5) / osi;
+          const x = p[0] + (e[0] - p[0]) * t;
+          const y = p[1] + (e[1] - p[1]) * t;
+          // Balkony od stron, na które świeci słońce, w co drugiej osi.
+          const balkon = n[1] < 0.35 && o % 2 === 0 && L > 9 && cz.r === b.r;
+          for (let f = cz.od; f < cz.doo; f++) {
+            const poziom = b.c + f * b.k;
+            const wys = balkon && f > 0 ? 2.15 : 1.45;
+            okna.push({
+              p: [x + n[0] * 0.04, poziom + (balkon && f > 0 ? 1.12 : 1.55), -(y + n[1] * 0.04)],
+              kat,
+              skala: [balkon ? 2.2 : 1.5, wys, 0.08],
+            });
+            if (balkon && f > 0) {
+              balkony.push({ p: [x + n[0] * 0.72, poziom, -(y + n[1] * 0.72)], kat, skala: [3, 0.16, 1.4] });
+              balkony.push({ p: [x + n[0] * 1.4, poziom + 0.55, -(y + n[1] * 1.4)], kat, skala: [3, 1, 0.06] });
+            }
           }
         }
-      }
-    });
+      });
+    }
+    // Balustrada tarasu wokół cofniętej góry.
+    if (b.g)
+      b.r.forEach((p, i) => {
+        const e = b.r[(i + 1) % b.r.length] as XY;
+        const L = Math.hypot(e[0] - p[0], e[1] - p[1]);
+        balkony.push({
+          p: [(p[0] + e[0]) / 2, dach + 0.5, -(p[1] + e[1]) / 2],
+          kat: Math.atan2(e[1] - p[1], e[0] - p[0]),
+          skala: [L, 1, 0.1],
+        });
+      });
+    if (b.z) g.add(plasko([b.r], b.h + 0.06, mata(k.trawa)));
     if (!w.domy) {
       const x = b.r.reduce((a, v) => a + v[0], 0) / b.r.length;
       const y = b.r.reduce((a, v) => a + v[1], 0) / b.r.length;

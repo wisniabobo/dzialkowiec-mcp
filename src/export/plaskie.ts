@@ -29,7 +29,7 @@ export function geojson(a: Analiza, w: Wariant | undefined): string {
     zastrzezenie: ZASTRZEZENIE,
     features: [
       ...wiele('dzialka', d.obrys, {
-        id: a.teren.ewid.map((e) => e.id).join(', '),
+        id: a.teren.nazwa,
         powierzchnia_m2: Math.round(d.powierzchnia),
       }),
       ...wiele('obszar_zabudowy', a.wynik.obszarZabudowy),
@@ -52,7 +52,7 @@ export function csv(a: Analiza): string {
   const l = (v: number, m = 0) => v.toFixed(m).replace('.', ',');
   const c = a.wynik;
   const wiersze: (string | number)[][] = [
-    ['Działka', ...c.warianty.map(() => a.teren.ewid.map((e) => e.id).join(' + '))],
+    ['Działka', ...c.warianty.map(() => a.teren.nazwa)],
     ['Wariant', ...c.warianty.map((w) => `${w.id} ${w.nazwa}`)],
   ];
   const dodaj = (nazwa: string, f: (w: Wariant) => string) => wiersze.push([nazwa, ...c.warianty.map(f)]);

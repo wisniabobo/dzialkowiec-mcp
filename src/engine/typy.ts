@@ -37,9 +37,12 @@ export interface Zalozenia {
   /** Wysokość kondygnacji brutto [m]. */
   wysokoscKondygnacji: number;
   parterUslugowy: boolean;
+  /** Czy dołączyć wariant „ile da się legalnie upchnąć” (domyślnie tak). */
+  maksymalny?: boolean;
 }
 
-export type Pochodzenie = 'plan' | 'przepis' | 'założenie';
+/** Skąd jest liczba: z planu, z przepisu, z polskich danych o budynkach albo z założenia. */
+export type Pochodzenie = 'plan' | 'przepis' | 'dane' | 'założenie';
 export interface Parametr {
   nazwa: string;
   wartosc: number;
@@ -77,6 +80,13 @@ export interface Bryla {
   glebokosc: number;
   /** Liczba segmentów lub domów (poza zabudową wielorodzinną). */
   lokale?: number;
+  /** Poziom parteru nad terenem i wysokość jednej kondygnacji od podłogi do podłogi [m]. */
+  cokol: number;
+  wysokoscKondygnacji: number;
+  /** Obrys ostatniej kondygnacji, gdy jest cofnięta. */
+  cofnieta?: Pierscien;
+  /** Dach obsadzony zielenią, liczony do powierzchni biologicznie czynnej. */
+  zielonyDach?: boolean;
 }
 
 export interface Powierzchnie {
@@ -97,6 +107,8 @@ export interface BilansTerenu {
   zielenGrunt: number;
   /** Zieleń na stropie garażu, już przemnożona przez 0,5. */
   zielenStrop: number;
+  /** Zieleń na dachach, już przemnożona przez 0,5. */
+  zielenDach: number;
   utwardzone: number;
   zabudowa: number;
 }
@@ -142,7 +154,7 @@ export interface Zagospodarowanie {
 }
 
 export interface Naslonecznienie {
-  /** Udział długości elewacji parteru z wymaganym czasem słońca, 0–1. */
+  /** Udział elewacji (parter, środek i ostatnie piętro) z wymaganym czasem słońca, 0–1. */
   udzial: number;
   wymaganeGodziny: number;
   /** Elewacje poniżej wymagania, opisane stroną świata. */
@@ -153,9 +165,19 @@ export interface Naslonecznienie {
   punkty: { x: number; y: number; godziny: number }[];
 }
 
+/** Legalny sposób na większy PUM użyty w wariancie maksymalnym. */
+export interface Chwyt {
+  co: string;
+  podstawa: string;
+  /** Co się za to płaci: jakość, koszt albo ryzyko w urzędzie. */
+  haczyk: string;
+}
+
 export interface Wariant {
   id: string;
   nazwa: string;
+  /** Tylko w wariancie maksymalnym. */
+  chwyty?: Chwyt[];
   bryly: Bryla[];
   powierzchnie: Powierzchnie;
   mieszkania: number;

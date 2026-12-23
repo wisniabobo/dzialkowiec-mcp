@@ -1,7 +1,7 @@
 import type { Analiza } from '../analiza.js';
 import type { Wariant } from '../engine/typy.js';
 import type { Obszar, Pierscien, Punkt } from '../geo/geometria.js';
-import { ZASTRZEZENIE } from '../tools/tekst.js';
+import { dokladnosc, ZASTRZEZENIE } from '../tools/tekst.js';
 
 /**
  * Scena dla widoku 3D: same współrzędne i liczby, bez logiki. Trafia do widżetu w `_meta`,
@@ -25,8 +25,10 @@ export interface ScenaWariantu {
   intensywnosc: number;
   miejsca: { wymagane: number; naziemne: number; podziemne: number; poziomy: number };
   ogranicza: string;
+  chwyty: { co: string; podstawa: string; haczyk: string }[];
   kontrole: { nazwa: string; status: 's' | 'u' | 'n'; opis: string; podstawa: string }[];
-  bryly: { r: Linia; n: number; h: number }[];
+  /** Budynki: rzut, liczba kondygnacji, wysokość, poziom parteru, wysokość kondygnacji, cofnięta góra, zielony dach. */
+  bryly: { r: Linia; n: number; h: number; c: number; k: number; g?: Linia; z?: 1 }[];
   stanowiska: Linia[];
   jezdnie: Linia[];
   chodniki: Linia[];
@@ -60,6 +62,8 @@ export interface Scena {
   uwagi: string[];
   warianty: ScenaWariantu[];
   zastrzezenie: string;
+  /** Zmierzona dokładność modelu, jednym zdaniem. */
+  dokladnosc: string;
 }
 
 const z = (v: number) => Math.round(v * 100) / 100;
@@ -89,13 +93,22 @@ function wariant(w: Wariant, domy: boolean): ScenaWariantu {
       poziomy: w.teren.garaz?.poziomy ?? 0,
     },
     ogranicza: w.ogranicza,
+    chwyty: w.chwyty ?? [],
     kontrole: w.kontrole.map((k) => ({
       nazwa: k.nazwa,
       status: k.status === 'spełnione' ? 's' : k.status === 'uwaga' ? 'u' : 'n',
       opis: k.opis,
       podstawa: k.podstawa,
     })),
-    bryly: w.bryly.map((b) => ({ r: pierscien(b.rzut), n: b.kondygnacje, h: z(b.wysokosc) })),
+    bryly: w.bryly.map((b) => ({
+      r: pierscien(b.rzut),
+      n: b.kondygnacje,
+      h: z(b.wysokosc),
+      c: b.cokol,
+      k: z(b.wysokoscKondygnacji),
+      ...(b.cofnieta ? { g: pierscien(b.cofnieta) } : {}),
+      ...(b.zielonyDach ? { z: 1 as const } : {}),
+    })),
     stanowiska: w.teren.parkingi.flatMap((g) => g.stanowiska.map(pierscien)),
     jezdnie: [...w.teren.parkingi.map((g) => pierscien(g.manewrowa)), ...obszar(w.teren.dojazdy)],
     chodniki: obszar(w.teren.dojscia),
@@ -115,7 +128,7 @@ export function zbudujScene(a: Analiza): Scena {
   return {
     wersja: 1,
     analiza: a.id,
-    tytul: t.ewid.map((x) => x.id).join(' + '),
+    tytul: t.nazwa,
     miejsce: e ? `${e.gmina}, obręb ${e.obreb}` : '',
     powierzchnia: Math.round(c.dzialka.powierzchnia),
     szerokosc: t.szerokosc,
@@ -147,5 +160,6 @@ export function zbudujScene(a: Analiza): Scena {
     uwagi: c.uwagi,
     warianty: c.warianty.map((w) => wariant(w, c.zabudowa !== 'wielorodzinna')),
     zastrzezenie: ZASTRZEZENIE,
+    dokladnosc: dokladnosc(c.zabudowa !== 'wielorodzinna'),
   };
 }
