@@ -9,8 +9,9 @@ import {
   type Punkt,
   pole,
   ramkaObszaru,
+  rozdziel,
+  scal,
   srodekCiezkosci,
-  suma,
   uprosc,
   zmiesciKwadrat,
 } from './geometria.js';
@@ -99,8 +100,26 @@ export function dzialkaZObrysow(obrysy: Pierscien[]): Dzialka {
   const b = ramkaObszaru([wszystkie]);
   const poczatek = { x: Math.round((b.minX + b.maxX) / 2), y: Math.round((b.minY + b.maxY) / 2) };
   const lokalne = obrysy.map((r) => naLewo(r.map((p) => ({ x: p.x - poczatek.x, y: p.y - poczatek.y }))));
-  const obrys = (lokalne.length > 1 ? suma(lokalne) : lokalne).map((r) => uprosc(r, 0.03));
+  const obrys = scal(lokalne).map((r) => uprosc(r, 0.03));
   return { obrys, poczatek, powierzchnia: pole(obrys), boki: boki(obrys) };
+}
+
+/**
+ * Części terenu, które się nie stykają, od największej. Każda jest osobną działką budowlaną,
+ * więc wskaźniki z planu liczy się dla niej osobno. Litery boków zostają takie jak w całości.
+ */
+export function kompleksy(d: Dzialka): Dzialka[] {
+  const czesci = rozdziel(d.obrys);
+  if (czesci.length < 2) return [d];
+  return czesci.map((obrys) => {
+    const punkty = new Set(obrys.flat());
+    return {
+      obrys,
+      poczatek: d.poczatek,
+      powierzchnia: pole(obrys),
+      boki: d.boki.filter((b) => punkty.has(b.punkty[0] as Punkt)),
+    };
+  });
 }
 
 export interface Ksztalt {

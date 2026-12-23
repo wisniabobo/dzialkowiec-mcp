@@ -5,18 +5,26 @@ import { type Ewidencja, ewidencjaWPunkcie } from './data/egib.js';
 import { BladZrodla, sprobuj } from './data/http.js';
 import { type OtoczenieOsm, pobierzOtoczenie } from './data/osm.js';
 import { type StanPlanistyczny, stanPlanistyczny } from './data/plany.js';
-import { rozpoznajSasiedztwo } from './data/sasiedztwo.js';
-import { type DzialkaEwid, dzialkaPoId, dzialkaWPunkcie, dzialkiPoNazwie, wzorIdentyfikatora } from './data/uldk.js';
+import { rozpoznajSasiedztwo, type Sasiad } from './data/sasiedztwo.js';
+import { type DzialkaEwid, dzialkaWPunkcie, dzialkiPoId, dzialkiPoNazwie, podzialyDzialki } from './data/uldk.js';
+import { rozbijObreb, rozwinWybor, skrocDzialki, type Wybor } from './data/wybor.js';
 import { type Kategoria, sprawdzZagrozenia, type Zagrozenie } from './data/zagrozenia.js';
 import { policzChlonnosc, type ZapytanieChlonnosci } from './engine/chlonnosc.js';
 import type { Chlonnosc, Ustalenia, Zabudowa, Zalozenia } from './engine/typy.js';
-import { type Dzialka, doPuwg, dzialkaZObrysow, type Ksztalt, ksztalt } from './geo/dzialka.js';
-import { punktWewnetrzny } from './geo/geometria.js';
+import { mieszkaniaWPowiecie } from './engine/wzorce.js';
+import { type Dzialka, doPuwg, dzialkaZObrysow, type Ksztalt, kompleksy, ksztalt, zPuwg } from './geo/dzialka.js';
+import { odleglosc, type Punkt, polePierscienia, punktWewnetrzny, wewnatrz } from './geo/geometria.js';
 import { naPuwg, wPolsce, zPuwg92 } from './geo/puwg.js';
 
 export interface Teren {
   ewid: DzialkaEwid[];
+  /** Zwięzły zapis wszystkich działek, np. „141201_1.0001.6509-6518”. Można go podać w kolejnym zapytaniu. */
+  nazwa: string;
   dzialka: Dzialka;
+  /** Części, które się nie stykają (od największej). Zwykle jedna. */
+  czesci: Dzialka[];
+  /** Niezabudowane działki po sąsiedzku, które można by dokupić. */
+  wolne: Sasiad[];
   ksztalt: Ksztalt;
   dlugosc: number;
   szerokosc: number;
@@ -50,13 +58,30 @@ class Pamiec<T> {
   }
 }
 
-export type Trafienie = { idy: string[]; opis?: string } | { kandydaci: DzialkaEwid[]; opis: string };
+export type Trafienie = { wybor: Wybor; opis?: string } | { kandydaci: DzialkaEwid[]; opis: string };
 
-/** Rozumie identyfikator (także kilka naraz), „obręb numer”, współrzędne i adres. */
+const jedna = (id: string): Wybor => ({ wprost: [id], zakres: [], podzialy: [] });
+
+/** Rozumie identyfikatory (listy i zakresy), „obręb numery”, współrzędne oraz adresy rozdzielone średnikiem. */
 export async function odszukaj(zapytanie: string): Promise<Trafienie> {
   const q = zapytanie.trim().replace(/\s+/g, ' ');
-  const czesci = q.split(/[\s,;+]+/).filter(Boolean);
-  if (czesci.length && czesci.every((c) => wzorIdentyfikatora.test(c))) return { idy: [...new Set(czesci)] };
+  const wybor = rozwinWybor(q);
+  if (wybor) return { wybor };
+
+  const kilka = q
+    .split(';')
+    .map((c) => c.trim())
+    .filter(Boolean);
+  if (kilka.length > 1) {
+    const w: Wybor = { wprost: [], zakres: [], podzialy: [] };
+    for (const t of await Promise.all(kilka.map(odszukaj))) {
+      if ('kandydaci' in t) return t;
+      w.wprost.push(...t.wybor.wprost);
+      w.zakres.push(...t.wybor.zakres);
+      w.podzialy.push(...t.wybor.podzialy);
+    }
+    return { wybor: w };
+  }
 
   const wsp = q.match(/^(\d{2}\.\d+)\s*°?\s*[NE]?[,; ]+\s*(\d{2}\.\d+)\s*°?\s*[NE]?$/i);
   if (wsp) {
@@ -66,26 +91,33 @@ export async function odszukaj(zapytanie: string): Promise<Trafienie> {
   }
 
   const jakObreb = async (): Promise<Trafienie | null> => {
-    if (!/^\D.*\s\d+(\/\d+)?$/.test(q) || q.includes(',')) return null;
-    const r = await sprobuj(dzialkiPoNazwie(q));
+    const o = rozbijObreb(q);
+    if (!o) return null;
+    const r = await sprobuj(dzialkiPoNazwie(`${o.nazwa} ${o.pierwszy}`));
     if (!r.ok || !r.dane.length) return null;
-    return r.dane.length === 1
-      ? { idy: [(r.dane[0] as DzialkaEwid).id], opis: `obręb i numer „${q}”` }
-      : { kandydaci: r.dane.slice(0, 12), opis: `„${q}” pasuje do ${r.dane.length} działek w różnych gminach` };
+    const [d] = r.dane as [DzialkaEwid];
+    if (r.dane.length > 1)
+      return {
+        kandydaci: r.dane.slice(0, 12),
+        opis: `„${o.nazwa} ${o.pierwszy}” pasuje do ${r.dane.length} działek w różnych gminach`,
+      };
+    const numery = rozwinWybor(o.numery, d.id.slice(0, d.id.length - d.numer.length));
+    return { wybor: numery ?? jedna(d.id), opis: `obręb „${o.nazwa}”` };
   };
   const ulica = /,|\b(ul|al|pl|os)\.? /i.test(q);
   if (!ulica) {
     const o = await jakObreb();
     if (o) return o;
   }
-  const adresy = await znajdzAdres(q.replace(/\bul\.? /i, ''));
-  const naj = adresy[0];
+  const adresy = await sprobuj(znajdzAdres(q.replace(/\bul\.? /i, '')));
+  const naj = adresy.ok ? adresy.dane[0] : undefined;
   if (naj) return zPunktu(naj.punkt, `adres ${naj.opis}`);
   const o = ulica ? await jakObreb() : null;
   if (o) return o;
+  if (!adresy.ok) throw new BladZrodla('Wyszukiwanie', adresy.blad, 503);
   throw new BladZrodla(
     'Wyszukiwanie',
-    `nie znaleziono „${q}”. Podaj identyfikator działki (np. 141201_1.0001.6509), obręb z numerem albo adres z numerem domu`,
+    `nie znaleziono „${q.slice(0, 80)}”. Podaj identyfikator działki (np. 141201_1.0001.6509), obręb z numerem albo adres z numerem domu`,
     404,
   );
 }
@@ -94,17 +126,42 @@ async function zPunktu(p: { x: number; y: number }, opis: string): Promise<Trafi
   if (!wPolsce(p)) throw new BladZrodla('Wyszukiwanie', 'punkt leży poza Polską', 400);
   const d = await dzialkaWPunkcie(p);
   if (!d) throw new BladZrodla('Wyszukiwanie', `w tym miejscu nie ma działki w danych (${opis})`, 404);
-  return { idy: [d.id], opis };
+  return { wybor: jedna(d.id), opis };
 }
 
 const tereny = new Pamiec<Promise<Teren>>(60);
 
-export function wczytaj(idy: string[]): Promise<Teren> {
-  if (idy.length > 12) throw new BladZrodla('Działka', 'można połączyć najwyżej 12 działek', 400);
-  const klucz = [...idy].sort().join('+');
+/** Pobiera wskazane działki. Liczba nie jest ograniczona; ogranicza ją tylko czas jednej odpowiedzi. */
+async function pobierzWybor(w: Wybor): Promise<{ ewid: DzialkaEwid[]; brak: string[] }> {
+  const podzialy = (await Promise.all(w.podzialy.map((m) => podzialyDzialki(m)))).flat();
+  const wprost = new Set(w.wprost);
+  const wszystkie = [...wprost, ...w.zakres.filter((z) => !wprost.has(z))];
+  const p = await dzialkiPoId(wszystkie);
+  if (p.zostalo)
+    throw new BladZrodla(
+      'ULDK (GUGiK)',
+      `pobrano ${wszystkie.length - p.zostalo} z ${wszystkie.length} działek. Ponów to samo zapytanie: pobrane są zapamiętane, więc dokończy resztę`,
+      503,
+    );
+  const ewid = [...new Map([...p.dzialki, ...podzialy].map((d) => [d.id, d])).values()];
+  const brak = p.brak.filter((id) => wprost.has(id));
+  if (!ewid.length)
+    throw new BladZrodla(
+      'ULDK (GUGiK)',
+      `nie ma takich działek: ${skrocDzialki([...p.brak, ...w.podzialy].slice(0, 20))}`,
+      404,
+    );
+  return { ewid, brak };
+}
+
+export async function wczytaj(w: Wybor): Promise<Teren> {
+  const { ewid, brak } = await pobierzWybor(w);
+  const klucz = createHash('sha1')
+    .update(`${ewid.map((e) => e.id).sort()}|${brak}`)
+    .digest('hex');
   const jest = tereny.get(klucz);
   if (jest) return jest;
-  const p = wczytajTeren(idy);
+  const p = wczytajTeren(ewid, brak);
   tereny.set(klucz, p);
   p.catch(() => tereny.delete(klucz));
   return p;
@@ -112,15 +169,60 @@ export function wczytaj(idy: string[]): Promise<Teren> {
 
 const srodekPuwg = (d: Dzialka) => doPuwg(d, punktWewnetrzny(d.obrys));
 
-async function wczytajTeren(idy: string[]): Promise<Teren> {
-  const ewid = await Promise.all(idy.map(dzialkaPoId));
+/** Najwyżej `ile` działek rozłożonych równo po całej liście, żeby nie pytać o każdą z setek. */
+const przekroj = <T>(t: T[], ile: number): T[] =>
+  t.length <= ile ? t : Array.from({ length: ile }, (_, i) => t[Math.floor((i * t.length) / ile)] as T);
+
+const MAKS_EWIDENCJI = 24;
+
+/** Czego brakuje między podanymi działkami: cudze działki w środku terenu i to, co rozdziela jego części. */
+async function luki(d: Dzialka, czesci: Dzialka[]): Promise<string[]> {
+  const nazwij = async (p: Punkt) => {
+    const r = await sprobuj(dzialkaWPunkcie(doPuwg(d, p)));
+    return r.ok && r.dane ? { id: r.dane.id, pole: r.dane.obrysy.reduce((s, o) => s + polePierscienia(o), 0) } : null;
+  };
+  const uwagi: string[] = [];
+  const otwory = czesci.flatMap((c) => c.obrys.slice(1)).slice(0, 5);
+  const wSrodku = (await Promise.all(otwory.map((o) => nazwij(punktWewnetrzny([[...o].reverse()]))))).flatMap(
+    (x) => x ?? [],
+  );
+  if (wSrodku.length)
+    uwagi.push(
+      `W środku terenu jest działka, której nie podano: ${wSrodku.map((x) => `${x.id} (${Math.round(x.pole)} m²)`).join(', ')}. Jeśli też wchodzi w grę, dopisz ją.`,
+    );
+  if (czesci.length > 1) {
+    const glowna = czesci[0] as Dzialka;
+    const miedzy = await Promise.all(
+      czesci.slice(1, 5).map(async (c) => {
+        let naj = { d: Infinity, p: { x: 0, y: 0 } };
+        for (const a of c.obrys.flat())
+          for (const b of glowna.obrys.flat()) {
+            const o = odleglosc(a, b);
+            if (o < naj.d) naj = { d: o, p: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 } };
+          }
+        return naj.d < 60 ? (await nazwij(naj.p))?.id : undefined;
+      }),
+    );
+    const idy = [...new Set(miedzy.filter((x) => x !== undefined))];
+    uwagi.push(
+      `Podane działki tworzą ${czesci.length} osobne tereny, które się nie stykają${idy.length ? ` (rozdziela je m.in. ${idy.join(', ')})` : ''}. Wskaźniki planu liczy się dla każdego osobno i tak jest liczona chłonność.`,
+    );
+  }
+  return uwagi;
+}
+
+async function wczytajTeren(ewid: DzialkaEwid[], brak: string[]): Promise<Teren> {
   const dzialka = dzialkaZObrysow(ewid.flatMap((e) => e.obrysy));
+  const czesci = kompleksy(dzialka);
   const { dlugosc, szerokosc } = zPuwg92(srodekPuwg(dzialka));
-  const [ew, osm] = await Promise.all([
-    Promise.all(ewid.map((e) => sprobuj(ewidencjaWPunkcie(srodekPuwg(dzialkaZObrysow(e.obrysy)))))),
+  const badane = przekroj(ewid, MAKS_EWIDENCJI);
+  const [ew, osm, oLukach] = await Promise.all([
+    Promise.all(badane.map((e) => sprobuj(ewidencjaWPunkcie(srodekPuwg(dzialkaZObrysow(e.obrysy)))))),
     sprobuj(pobierzOtoczenie(dzialka)),
+    luki(dzialka, czesci),
   ]);
   const uwagi: string[] = [];
+  if (brak.length) uwagi.push(`Nie ma w ewidencji: ${skrocDzialki(brak)}. Policzono bez nich, więc sprawdź numery.`);
   let otoczenie = osm.ok ? osm.dane : null;
   if (!otoczenie) {
     const zapas = await sprobuj(budynkiZEwidencji(dzialka));
@@ -132,22 +234,22 @@ async function wczytajTeren(idy: string[]): Promise<Teren> {
     );
   }
   const s = await rozpoznajSasiedztwo(dzialka, otoczenie);
-  uwagi.push(...s.uwagi);
-  if (dzialka.obrys.length > 1)
-    uwagi.push('Wskazane działki nie stykają się ze sobą albo mają enklawę w środku; policzono je razem.');
+  uwagi.push(...s.uwagi, ...oLukach);
 
   const znane = ew.flatMap((e) => (e.ok && e.dane ? [e.dane] : []));
   const ewidencja: Ewidencja | null = znane.length
     ? {
-        id: idy.join(', '),
+        id: skrocDzialki(ewid.map((e) => e.id)),
         powierzchnia:
-          znane.length === idy.length && znane.every((e) => e.powierzchnia)
+          znane.length === ewid.length && znane.every((e) => e.powierzchnia)
             ? znane.reduce((a, e) => a + (e.powierzchnia ?? 0), 0)
             : undefined,
         wlasnosc: [...new Set(znane.map((e) => e.wlasnosc).filter(Boolean))].join('; ') || undefined,
         uzytki: [...new Set(znane.flatMap((e) => e.uzytki))],
       }
     : null;
+  if (ewid.length > badane.length)
+    uwagi.push(`Użytki i własność sprawdzono na ${badane.length} z ${ewid.length} działek.`);
   if (
     ewidencja?.powierzchnia &&
     Math.abs(ewidencja.powierzchnia - dzialka.powierzchnia) > Math.max(20, dzialka.powierzchnia * 0.02)
@@ -157,15 +259,34 @@ async function wczytajTeren(idy: string[]): Promise<Teren> {
     );
   return {
     ewid,
+    nazwa: skrocDzialki(ewid.map((e) => e.id)),
     dzialka,
-    ksztalt: ksztalt(dzialka.obrys),
+    czesci,
+    wolne: s.wolne,
+    ksztalt: ksztalt((czesci[0] as Dzialka).obrys),
     dlugosc,
     szerokosc,
     ewidencja,
     osm: otoczenie,
     dzialkiDrogowe: s.dzialkiDrogowe,
-    miasto: /^\d{6}_[1489]\./.test(idy[0] ?? ''),
+    miasto: /^\d{6}_[1489]\./.test(ewid[0]?.id ?? ''),
     uwagi,
+  };
+}
+
+/** Jedna z osobnych części terenu jako samodzielny teren z własnymi działkami. */
+function czescTerenu(t: Teren, d: Dzialka): Teren {
+  const ewid = t.ewid.filter((e) => {
+    const o = e.obrysy[0];
+    return o && wewnatrz(zPuwg(d, punktWewnetrzny([o])), d.obrys);
+  });
+  return {
+    ...t,
+    ewid: ewid.length ? ewid : t.ewid,
+    nazwa: skrocDzialki((ewid.length ? ewid : t.ewid).map((e) => e.id)),
+    dzialka: d,
+    czesci: [d],
+    ksztalt: ksztalt(d.obrys),
   };
 }
 
@@ -199,15 +320,25 @@ export interface Analiza {
   wynik: Chlonnosc;
   /** Skąd wzięto limity, gdy nie podał ich użytkownik. */
   zrodloLimitow?: string;
+  /** Pozostałe części terenu, gdy działki się nie stykają. Ta analiza dotyczy największej. */
+  pozostale: Analiza[];
 }
 
 const analizy = new Pamiec<Analiza>(80);
 export const analiza = (id: string): Analiza | undefined => analizy.get(id.toLowerCase());
 
 const MAKS_POWIERZCHNIA = 80_000;
+/** Skrawków mniejszych niż 100 m² nie liczymy jako osobnych terenów budowlanych. */
+const MIN_CZESC = 100;
+const MAKS_CZESCI = 6;
 
 /** Liczy chłonność i zapamiętuje wynik pod krótkim identyfikatorem, żeby raport nie musiał powtarzać danych. */
 export function policz(t: Teren, p: ParametryChlonnosci, zrodloLimitow?: string): Analiza {
+  if (t.czesci.length > 1) {
+    const [glowna, ...reszta] = t.czesci.filter((c, i) => i === 0 || c.powierzchnia >= MIN_CZESC).slice(0, MAKS_CZESCI);
+    const pozostale = reszta.map((c) => policz(czescTerenu(t, c), p, zrodloLimitow));
+    return { ...policz(czescTerenu(t, glowna as Dzialka), p, zrodloLimitow), pozostale };
+  }
   if (t.dzialka.powierzchnia > MAKS_POWIERZCHNIA)
     throw new BladZrodla('Chłonność', 'teren ma ponad 8 ha. Podziel go na etapy i policz każdy osobno', 400);
   const id = createHash('sha1')
@@ -243,8 +374,9 @@ export function policz(t: Teren, p: ParametryChlonnosci, zrodloLimitow?: string)
     },
     szerokosc: t.szerokosc,
     dlugosc: t.dlugosc,
+    rynek: mieszkaniaWPowiecie(t.ewid[0]?.id),
   };
-  return analizy.set(id, { id, teren: t, parametry: p, wynik: policzChlonnosc(z), zrodloLimitow });
+  return analizy.set(id, { id, teren: t, parametry: p, wynik: policzChlonnosc(z), zrodloLimitow, pozostale: [] });
 }
 
 /** Limity ze strefy planu ogólnego: przydatne, gdy nie ma planu miejscowego ani decyzji WZ. */

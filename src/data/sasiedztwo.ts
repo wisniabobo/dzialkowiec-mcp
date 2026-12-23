@@ -1,5 +1,5 @@
 import type { OsDrogi } from '../engine/typy.js';
-import { type Bok, type Dzialka, doPuwg, type Sasiedztwo } from '../geo/dzialka.js';
+import { type Bok, type Dzialka, doPuwg, kompleksy, type Sasiedztwo } from '../geo/dzialka.js';
 import { obwod, odleglosc, type Pierscien, type Punkt, pole, wewnatrz } from '../geo/geometria.js';
 import { ewidencjaWPunkcie, sasiedztwoZUzytku } from './egib.js';
 import { sprobuj } from './http.js';
@@ -49,9 +49,17 @@ function drogaWDzialce(obrys: Pierscien, drogi: OsDrogi[]): OsDrogi | undefined 
   });
 }
 
+export interface Sasiad {
+  id: string;
+  powierzchnia: number;
+  bok: string;
+}
+
 export interface WynikSasiedztwa {
   /** Identyfikatory działek drogowych, przez które działka może mieć dojazd. */
   dzialkiDrogowe: string[];
+  /** Sąsiednie działki bez budynków: kandydaci do dokupienia i połączenia. */
+  wolne: Sasiad[];
   uwagi: string[];
 }
 
@@ -61,13 +69,18 @@ export interface WynikSasiedztwa {
  */
 export async function rozpoznajSasiedztwo(d: Dzialka, osm: OtoczenieOsm | null): Promise<WynikSasiedztwa> {
   const drogowe = new Set<string>();
+  const wolne = new Map<string, Sasiad>();
   let bezUzytkow = 0;
   let zbadane = 0;
   let poKsztalcie = false;
-  const istotne = [...d.boki]
-    .sort((a, b) => b.dlugosc - a.dlugosc)
-    .slice(0, 12)
-    .filter((b) => b.dlugosc >= 3);
+  // Najdłuższe boki każdej osobnej części terenu; przy wielu częściach po kilka, żeby nie mnożyć zapytań.
+  const czesci = kompleksy(d).slice(0, 5);
+  const istotne = czesci.flatMap((c) =>
+    [...c.boki]
+      .sort((a, b) => b.dlugosc - a.dlugosc)
+      .slice(0, czesci.length > 1 ? 6 : 12)
+      .filter((b) => b.dlugosc >= 3),
+  );
   await Promise.all(
     istotne.map(async (b) => {
       const glosy = await Promise.all(
@@ -85,11 +98,14 @@ export async function rozpoznajSasiedztwo(d: Dzialka, osm: OtoczenieOsm | null):
             if (id) drogowe.add(id);
             return { s: 'droga', opis: droga?.nazwa || undefined };
           }
+          const wydluzona = obrys ? obwod(obrys) ** 2 / Math.max(1, pole([obrys])) > 90 : false;
+          const zabudowana =
+            !!obrys && (osm?.budynki ?? []).some((q) => q.rzut[0]?.[0] && wewnatrz(q.rzut[0][0], [obrys]));
+          if (id && obrys && !zabudowana && !wydluzona && (zUzytku === 'niezabudowana' || zUzytku === 'nieznane'))
+            wolne.set(id, { id, powierzchnia: Math.round(pole([obrys])), bok: b.id });
           if (zUzytku !== 'nieznane') return { s: zUzytku };
           bezUzytkow++;
           if (!obrys) return { s: 'nieznane' };
-          const wydluzona = obwod(obrys) ** 2 / Math.max(1, pole([obrys])) > 90;
-          const zabudowana = (osm?.budynki ?? []).some((q) => q.rzut[0]?.[0] && wewnatrz(q.rzut[0][0], [obrys]));
           if (wydluzona && !zabudowana) {
             // Długa, wąska działka bez zabudowy to niemal zawsze pas drogowy.
             poKsztalcie = true;
@@ -113,5 +129,5 @@ export async function rozpoznajSasiedztwo(d: Dzialka, osm: OtoczenieOsm | null):
     );
   if (poKsztalcie)
     uwagi.push('Część boków uznano za przylegające do drogi po kształcie sąsiedniej działki. Potwierdź to na mapie.');
-  return { dzialkiDrogowe: [...drogowe], uwagi };
+  return { dzialkiDrogowe: [...drogowe], wolne: [...wolne.values()], uwagi };
 }

@@ -60,10 +60,73 @@ function wiersze(t: string): DzialkaEwid[] {
 const pytaj = async (request: string, p: Record<string, string>, waznosc = 24 * GODZINA) =>
   wiersze(await tekst(adres(BAZA, { request, ...p, result: POLA, srid: '2180' }), { zrodlo: ZRODLO, waznosc }));
 
-export async function dzialkaPoId(id: string): Promise<DzialkaEwid> {
-  const [d] = await pytaj('GetParcelById', { id });
-  if (!d) throw new BladZrodla(ZRODLO, `nie ma działki o identyfikatorze ${id}`, 404);
-  return d;
+/** Działki trzymamy osobno od pamięci HTTP, bo duży teren to setki krótkich odpowiedzi. */
+const znane = new Map<string, DzialkaEwid | null>();
+const MAKS_ZNANYCH = 12_000;
+
+async function dzialka(id: string): Promise<DzialkaEwid | null> {
+  const jest = znane.get(id);
+  if (jest !== undefined) return jest;
+  const [d] = await pytaj('GetParcelById', { id }, 0);
+  if (znane.size >= MAKS_ZNANYCH) znane.clear();
+  znane.set(id, d ?? null);
+  return d ?? null;
+}
+
+export interface WynikPobrania {
+  dzialki: DzialkaEwid[];
+  brak: string[];
+  /** Ile numerów nie zdążyło się pobrać. Pobrane zostają w pamięci, więc następna próba idzie dalej. */
+  zostalo: number;
+}
+
+/** Pobiera dowolnie wiele działek naraz, najdłużej przez `limit` milisekund. */
+export async function dzialkiPoId(idy: string[], limit = 40_000): Promise<WynikPobrania> {
+  const koniec = Date.now() + limit;
+  const wyniki = new Map<string, DzialkaEwid | null>();
+  const kolejka = [...idy];
+  let blad: unknown;
+  await Promise.all(
+    Array.from({ length: Math.min(16, idy.length) }, async () => {
+      for (let id = kolejka.shift(); id !== undefined && !blad; id = kolejka.shift()) {
+        if (Date.now() > koniec && !znane.has(id)) continue;
+        try {
+          wyniki.set(id, await dzialka(id));
+        } catch (e) {
+          blad = e;
+        }
+      }
+    }),
+  );
+  if (blad) throw blad;
+  return {
+    dzialki: idy.flatMap((id) => wyniki.get(id) ?? []),
+    brak: idy.filter((id) => wyniki.get(id) === null),
+    zostalo: idy.filter((id) => !wyniki.has(id)).length,
+  };
+}
+
+/**
+ * Wszystkie części działki po podziale (123/1, 123/2, …) oraz ona sama, jeśli jeszcze istnieje.
+ * Numeracja miewa luki po wtórnych podziałach, dlatego szukamy, aż 60 kolejnych numerów okaże się pustych.
+ */
+export async function podzialyDzialki(macierzysta: string, limit = 40_000): Promise<DzialkaEwid[]> {
+  const PACZKA = 60;
+  const start = Date.now();
+  const wynik = (await dzialkiPoId([macierzysta], limit)).dzialki;
+  for (let od = 1; od < 5000; od += PACZKA) {
+    const numery = Array.from({ length: PACZKA }, (_, i) => `${macierzysta}/${od + i}`);
+    const p = await dzialkiPoId(numery, Math.max(1, limit - (Date.now() - start)));
+    wynik.push(...p.dzialki);
+    if (p.zostalo)
+      throw new BladZrodla(
+        ZRODLO,
+        `działka ${macierzysta} ma bardzo dużo podziałów. Ponów to samo zapytanie, pobieranie ruszy od miejsca przerwania`,
+        503,
+      );
+    if (!p.dzialki.length) break;
+  }
+  return wynik;
 }
 
 /** „Krzewina 134” albo „obręb numer”. Ta sama nazwa obrębu bywa w wielu gminach, więc wyników może być kilka. */

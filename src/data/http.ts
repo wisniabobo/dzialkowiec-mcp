@@ -51,11 +51,13 @@ function zapamietaj(klucz: string, o: Odpowiedz, waznosc: number): void {
 
 /** Najwyżej kilka równoległych zapytań na serwer, żeby nie obciążać publicznych usług. */
 const NA_SERWER = 6;
+/** ULDK odpowiada w ułamku sekundy, a teren z setek działek wymaga setek zapytań. */
+const WIECEJ: Record<string, number> = { 'uldk.gugik.gov.pl': 16 };
 const wToku = new Map<string, number>();
 const kolejki = new Map<string, (() => void)[]>();
 
 async function zajmij(serwer: string): Promise<() => void> {
-  if ((wToku.get(serwer) ?? 0) >= NA_SERWER)
+  if ((wToku.get(serwer) ?? 0) >= (WIECEJ[serwer] ?? NA_SERWER))
     await new Promise<void>((ok) => {
       const k = kolejki.get(serwer) ?? [];
       k.push(ok);

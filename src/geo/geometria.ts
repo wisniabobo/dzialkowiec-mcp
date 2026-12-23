@@ -44,6 +44,35 @@ export const odsun = (o: Obszar, d: number, ostre = true): Obszar =>
     ? []
     : doPunktow(inflatePathsD(o, d, ostre ? JoinType.Miter : JoinType.Round, EndType.Polygon, 3, PREC, LUK));
 
+/**
+ * Sumuje wielokąty i skleja szczeliny węższe niż `szczelina`. Sąsiednie działki miewają w danych
+ * granice rozjechane o kilka centymetrów i bez tego między nimi zostałaby fałszywa granica.
+ */
+export function scal(o: Obszar, szczelina = 0.3): Obszar {
+  if (o.length < 2) return o;
+  const s = inflatePathsD(
+    unionD(o, FillRule.NonZero, PREC),
+    szczelina / 2,
+    JoinType.Miter,
+    EndType.Polygon,
+    12,
+    PREC,
+    LUK,
+  );
+  const w = inflatePathsD(s, -szczelina / 2, JoinType.Miter, EndType.Polygon, 12, PREC, LUK);
+  // Otwory do 1 m² to resztki po szczelinach, a nie cudze działki.
+  return doPunktow(w).filter((r) => areaD(r) > 0 || areaD(r) < -1);
+}
+
+/** Dzieli obszar na części, które się nie stykają. Otwory zostają przy swoim obrysie. */
+export function rozdziel(o: Obszar): Obszar[] {
+  const zewnetrzne = o.filter((r) => areaD(r) > 0);
+  const otwory = o.filter((r) => areaD(r) < 0);
+  return zewnetrzne
+    .map((z) => [z, ...otwory.filter((q) => q[0] && wewnatrz(q[0], [z]))])
+    .sort((a, b) => pole(b) - pole(a));
+}
+
 /** Wszystkie punkty bliżej niż `d` od łamanej (zaokrąglone końce). */
 export const otoczLinie = (linia: Punkt[], d: number): Obszar =>
   linia.length < 2 || d <= 0 ? [] : doPunktow(inflatePathsD([linia], d, JoinType.Round, EndType.Round, 2, PREC, LUK));
