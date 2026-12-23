@@ -26,21 +26,31 @@ Sprawdziliśmy to na 84 działkach z 28 miast i gmin. Plan ma 61 z nich. Sam rej
 
 ## Limity z uchwały
 
-Program bierze z rejestru wszystkie uchwały składające się na plan, od najnowszej, i szuka paragrafu o symbolu terenu. Odczytuje intensywność, powierzchnię zabudowy, zieleń, wysokość, kondygnacje i parking, a przy każdej liczbie zostawia zdanie, z którego pochodzi.
+Program bierze z rejestru wszystkie uchwały składające się na plan, od najnowszej, i szuka zapisów terenu po symbolu. Odczytuje intensywność, powierzchnię zabudowy, zieleń, wysokość, kondygnacje i parking, a przy każdej liczbie zostawia zdanie, z którego pochodzi. Wykrywa też zakaz stawiania budynków. Bywa schowany na końcu: w Opolu teren 2U ma intensywność 2,0 i wysokość 21 m, a kilka punktów dalej zakaz lokalizacji budynków.
 
 Czego nie robi:
 
 - nie zgaduje z tabel, które po wyjęciu z PDF-a tracą wiersze i kolumny,
-- nie bierze liczb z projektu uchwały,
+- nie bierze liczb z projektu uchwały ani ze skanu rozpoznanego z błędami; czat dostaje wtedy obraz strony,
 - limit, który obowiązuje tylko w strefie z rysunku, podaje osobno,
-- gdy uchwała jest skanem, na stronie prosi o przepisanie limitów, a w rozmowie oddaje czatowi obrazy stron.
+- gdy dwie liczby sobie przeczą, na przykład sześć kondygnacji w 3,5 m, nie podaje żadnej.
 
-| Sprawdzian odczytu | Wartości zgodnych |
-| --- | --- |
-| 21 działek z Krakowa, limity przepisane ręcznie | 94 z 94, po poprawkach |
-| pierwsza ślepa próba, 7 uchwał z nieznanych wcześniej miejscowości | 59 z 68 |
-{{SLEPA}}
-Czterdzieści sprawdzonych terenów z 17 miejscowości to stałe testy w repozytorium. Limit zawsze porównaj z cytatem: ostatnie słowo ma uchwała.
+### Jak często się myli
+
+Najuczciwszy sprawdzian to uchwały z gmin, na których program nie był pisany. Losowaliśmy z nich tereny i każdą odczytaną liczbę porównywaliśmy z tekstem.
+
+| Ślepa próba | Uchwał | Dobrych wartości |
+| --- | --- | --- |
+| 1 | 7 | 59 z 68 |
+| 2 | 3 | 10 z 14 |
+| 3 | 9 | 69 z 85 |
+| 4 | 6 | 28 z 49 |
+| 5 | 13 | 66 z 74 |
+| 6 | 3 | 60 z 60 |
+
+Po każdej próbie poprawialiśmy przyczyny, więc następna mierzy już lepszy program. Najgorzej poszła czwarta: Opole pisze plan kartami terenów, a Sanok udostępnia źle rozpoznany skan. Jedno i drugie jest dziś obsłużone, ale kolejna gmina może znów pisać po swojemu. **Zakładaj, że co dziesiąta liczba może być zła, i porównaj ją ze zdaniem obok.** Ostatnie słowo ma uchwała.
+
+Na 21 działkach z Krakowa, z limitami przepisanymi ręcznie, zgadzają się wszystkie 94 wartości. Stałym testem jest 79 terenów z 41 miejscowości, z prawdziwym tekstem uchwał: [test/dane/uchwaly.json](../test/dane/uchwaly.json).
 
 ## Przepisy, które pilnują układu
 

@@ -37,12 +37,25 @@ Opis: https://github.com/wisniabobo/dzialkowiec-mcp`);
     cluster.on('exit', () => {
       if (!koniec) setTimeout(() => cluster.fork(), 1000);
     });
+    // Proces, który zawiesił się na dziwnym pliku, nie odpowiada na puls. Po minucie zastępuje go nowy.
+    const odpowiedzial = new Map<number, number>();
+    cluster.on('message', (w) => odpowiedzial.set(w.id, Date.now()));
+    setInterval(() => {
+      for (const w of Object.values(cluster.workers ?? {})) {
+        if (!w?.isConnected()) continue;
+        const ostatnio = odpowiedzial.get(w.id) ?? Date.now();
+        odpowiedzial.set(w.id, ostatnio);
+        if (Date.now() - ostatnio > 60_000) w.process.kill('SIGKILL');
+        else w.send('puls');
+      }
+    }, 10_000);
     for (const s of ['SIGINT', 'SIGTERM'] as const)
       process.once(s, () => {
         koniec = true;
         for (const w of Object.values(cluster.workers ?? {})) w?.process.kill(s);
       });
   } else {
+    if (cluster.isWorker) process.on('message', () => process.send?.('jestem'));
     const { uruchomHttp } = await import('./http.js');
     await uruchomHttp();
   }

@@ -389,7 +389,10 @@ const MIMOCHODEM = pl(
 );
 /** Stawka opłaty planistycznej („w wysokości 30%”) to nie limit zabudowy. */
 const bezOplat = (p: string): string =>
-  p.replace(/[^.;]*(?:staw(?:k|ek)|wzrost\p{L}* wartości|opłat\p{L}* planistyczn)[^.;]*/giu, ' ');
+  p
+    .split(/(?<=[.;])/)
+    .filter((z) => !/staw(?:k|ek)|wzrost\p{L}* wartości|opłat\p{L}* planistyczn/iu.test(z))
+    .join('');
 
 /** Skróty i zapisy, które znaczą to samo co pełne zdanie. */
 const ujednolic = (t: string): string =>
@@ -416,14 +419,17 @@ function wiersze(t: string): string[] {
       else if (!tabela.length || poziom(l) < 9) break;
       else tabela[tabela.length - 1] += ` ${l}`;
     }
-    const wartosci = tabela.map((w) => /^(.*?\p{L}.*?)\s(\d+(?:[.,]\d+)?)\s*$/u.exec(w.trim()));
+    const wartosci = tabela.map((w) => {
+      const m = w.length < 400 ? /\s(\d+(?:[.,]\d+)?)\s*$/.exec(w) : null;
+      return m && { nazwa: w.slice(0, m.index), v: m[1] };
+    });
     if (tabela.length < 3 || wartosci.filter(Boolean).length < tabela.length / 2) {
       wynik.push(linie[i] as string);
       continue;
     }
     for (const w of wartosci) {
       if (!w) continue;
-      const [, nazwa = '', v] = w;
+      const { nazwa, v } = w;
       const j = /[[(]\s*(%|m2|m²|m)(?![\p{L}\d²])/u.exec(nazwa)?.[1] ?? '';
       wynik.push(`– ${nazwa.replace(/[[(][^)\]]*[)\]]/g, '').trim()}: ${v}${j === '%' ? '%' : ` ${j}`}`);
     }
@@ -534,7 +540,8 @@ const NA_PARKING = 1300;
 const ustepy = (p: string): string[] => p.split(/\n(?=\s*\d+[a-z]?\.\s)/);
 
 /** Z całej uchwały wybiera to, co potrzebne do obliczeń: ustalenia dla terenu i zasady parkowania. */
-export function wyciagZUchwaly(tekst: string, symbol: string | undefined, maks = 6000): WyciagUchwaly {
+export function wyciagZUchwaly(calosc: string, symbol: string | undefined, maks = 6000): WyciagUchwaly {
+  const tekst = calosc.replace(/\n{2,}/g, '\n');
   // Strona urzędu bez ani jednego paragrafu to tylko menu i odnośniki.
   if (!/§ ?\d|KARTA TERENU/.test(tekst))
     return { tresc: okolice(tekst, symbol), znaleziono: false, symbole: [], czesci: [] };
@@ -544,9 +551,9 @@ export function wyciagZUchwaly(tekst: string, symbol: string | undefined, maks =
   const paragrafy = surowe.map((p) =>
     p.replace(
       /^(§[\s\S]{0,160}?teren\p{L}*,? o któr\p{L}+ mowa w § ?(\d+[a-z]?))(?![\d\p{L}])/u,
-      (calosc, _, nr: string) => {
+      (odeslanie, _, nr: string) => {
         const cel = surowe.find((x) => new RegExp(`^§ ?${nr}(?![\\d\\p{L}])`, 'u').test(x));
-        return symbol && cel && dotyczy(naglowek(cel)) ? `${calosc} [${symbol}]` : calosc;
+        return symbol && cel && dotyczy(naglowek(cel)) ? `${odeslanie} [${symbol}]` : odeslanie;
       },
     ),
   );

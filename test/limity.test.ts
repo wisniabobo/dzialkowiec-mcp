@@ -6,7 +6,7 @@ import { limityZTekstu, type OdczytanyLimit } from '../src/data/limity.js';
 import { zaCzas } from '../src/data/pamiec.js';
 import { odpowiedzGminy } from '../src/data/plany.js';
 import { numeryStron } from '../src/data/skan.js';
-import { type Uchwala, wyciagZUchwaly, wZakresie, znajdzZapisy } from '../src/data/uchwala.js';
+import { type Uchwala, uszkodzonyTekst, wyciagZUchwaly, wZakresie, znajdzZapisy } from '../src/data/uchwala.js';
 import type { Zabudowa } from '../src/engine/typy.js';
 
 interface Przypadek {
@@ -28,9 +28,9 @@ const czytaj = (tekst: string, symbol: string, z: Zabudowa = 'wielorodzinna') =>
 
 describe('limity z prawdziwych uchwał', () => {
   const przypadki = dane<Przypadek[]>('uchwaly.json');
-  it('zestaw obejmuje co najmniej 60 terenów z 25 miejscowości', () => {
-    expect(przypadki.length).toBeGreaterThanOrEqual(60);
-    expect(new Set(przypadki.map((p) => p.miasto)).size).toBeGreaterThanOrEqual(25);
+  it('zestaw obejmuje co najmniej 75 terenów z 35 miejscowości', () => {
+    expect(przypadki.length).toBeGreaterThanOrEqual(75);
+    expect(new Set(przypadki.map((p) => p.miasto)).size).toBeGreaterThanOrEqual(35);
   });
   it.each(przypadki.map((p) => [`${p.miasto}, teren ${p.symbol}`, p] as const))('%s', (_, p) => {
     const { limity, zakaz } = czytaj(p.tekst, p.symbol, p.zabudowa);
@@ -103,6 +103,34 @@ Załącznik nr 2. Rozstrzygnięcie o sposobie rozpatrzenia uwag do projektu plan
     const w = wyciagZUchwaly(t, '5MW');
     expect(w.tresc).not.toContain('Kowalski');
     expect(wartosci(limityZTekstu(w, 'wielorodzinna', '5MW').limity)).toEqual({ wysokosc: 12 });
+  });
+});
+
+describe('dziwne pliki', () => {
+  it.each([
+    '1 maksymalna wysokość 1\n',
+    '1 ',
+    '\n',
+    'a ',
+    'zakaz lokalizacji nowych ',
+    'terenów 1MN, 2MN, ',
+    'z wyjątkiem terenu 1MN ',
+    '- a\n',
+  ])('tekst z samych powtórzeń „%s” nie zawiesza odczytu', (z) => {
+    const srodek = z.repeat(Math.ceil(60_000 / z.length));
+    const t = `§ 1. Plan.\n§ 2. Dla terenu 1MN ustala się:\n1) wysokość zabudowy: ${srodek} 9 m;\n2) zieleń.`;
+    const start = Date.now();
+    czytaj(t, '1MN', 'jednorodzinna');
+    expect(Date.now() - start).toBeLessThan(3000);
+  });
+
+  it('tekst źle rozpoznany ze skanu albo bez polskich liter jest oznaczony', () => {
+    const dobry = 'Dla terenu oznaczonego symbolem ustala się wysokość zabudowy do 9 m oraz zieleń na działce. '.repeat(
+      60,
+    );
+    expect(uszkodzonyTekst(dobry)).toBe(false);
+    expect(uszkodzonyTekst(dobry.replaceAll('zabudowy', 'zabu7dowy'))).toBe(true);
+    expect(uszkodzonyTekst(dobry.replace(/[ąćęłńóśźż]/g, ' '))).toBe(true);
   });
 });
 
