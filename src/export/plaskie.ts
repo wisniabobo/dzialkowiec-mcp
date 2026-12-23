@@ -3,10 +3,10 @@ import type { Wariant } from '../engine/typy.js';
 import { doPuwg } from '../geo/dzialka.js';
 import type { Obszar, Pierscien } from '../geo/geometria.js';
 import { zPuwg92 } from '../geo/puwg.js';
-import { ZASTRZEZENIE } from '../tools/tekst.js';
+import { zastrzezenie } from '../tools/tekst.js';
 
 /** GeoJSON w WGS 84 (zgodnie z RFC 7946), do QGIS i map internetowych. */
-export function geojson(a: Analiza, w: Wariant | undefined): string {
+export function geojson(a: Analiza, w: Wariant | undefined, podpis = zastrzezenie()): string {
   const d = a.wynik.dzialka;
   const pierscien = (r: Pierscien) => {
     const p = r.map((q) => {
@@ -26,7 +26,7 @@ export function geojson(a: Analiza, w: Wariant | undefined): string {
   return JSON.stringify({
     type: 'FeatureCollection',
     name: `dzialkowiec ${a.id}`,
-    zastrzezenie: ZASTRZEZENIE,
+    zastrzezenie: podpis,
     features: [
       ...wiele('dzialka', d.obrys, {
         id: a.teren.nazwa,
@@ -48,7 +48,7 @@ export function geojson(a: Analiza, w: Wariant | undefined): string {
 }
 
 /** Zestawienie wariantów dla Excela: średnik, przecinek dziesiętny i BOM, żeby polskie znaki się nie rozsypały. */
-export function csv(a: Analiza): string {
+export function csv(a: Analiza, podpis = zastrzezenie()): string {
   const l = (v: number, m = 0) => v.toFixed(m).replace('.', ',');
   const c = a.wynik;
   const wiersze: (string | number)[][] = [
@@ -79,7 +79,7 @@ export function csv(a: Analiza): string {
   dodaj('Co ogranicza', (w) => w.ogranicza);
   wiersze.push([], ['Założenia i limity']);
   for (const p of c.parametry) wiersze.push([p.nazwa, p.tekst, p.pochodzenie]);
-  wiersze.push([], [ZASTRZEZENIE]);
+  wiersze.push([], [podpis]);
   const pole = (v: string | number) => {
     const s = String(v);
     // Wartość zaczynająca się od znaku formuły Excel mógłby wykonać.

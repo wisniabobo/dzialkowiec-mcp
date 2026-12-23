@@ -3,7 +3,7 @@ import type { Analiza } from '../analiza.js';
 import { pietra } from '../engine/pietra.js';
 import type { Wariant } from '../engine/typy.js';
 import { type Obszar, type Pierscien, type Punkt, polePierscienia } from '../geo/geometria.js';
-import { ZASTRZEZENIE } from '../tools/tekst.js';
+import { zastrzezenie } from '../tools/tekst.js';
 
 /** glTF 2.0 binarny (GLB): otwiera go Blender, SketchUp, Rhino, Windows 3D i przeglądarki. Metry, oś Y w górę. */
 interface Siatka {
@@ -62,7 +62,7 @@ class Budowniczy {
   }
 }
 
-export function glb(a: Analiza, w: Wariant | undefined): Buffer {
+export function glb(a: Analiza, w: Wariant | undefined, podpis = zastrzezenie()): Buffer {
   const b = new Budowniczy();
   const d = a.wynik.dzialka;
   const plaskie = (o: Obszar | undefined) => (o ?? []).filter((r) => polePierscienia(r) > 0.2);
@@ -160,7 +160,7 @@ export function glb(a: Analiza, w: Wariant | undefined): Buffer {
     bufferViews: widoki,
     accessors: akcesory,
     buffers: [{ byteLength: poz }],
-    extras: { zastrzezenie: ZASTRZEZENIE, uklad: 'EPSG:2180', poczatek: [d.poczatek.x, d.poczatek.y] },
+    extras: { zastrzezenie: podpis, uklad: 'EPSG:2180', poczatek: [d.poczatek.x, d.poczatek.y] },
   };
   const dopelnij = (x: Buffer, znak: number) => Buffer.concat([x, Buffer.alloc((4 - (x.length % 4)) % 4, znak)]);
   const j = dopelnij(Buffer.from(JSON.stringify(json)), 0x20);

@@ -3,7 +3,7 @@ import type { Analiza } from '../analiza.js';
 import { pietra } from '../engine/pietra.js';
 import type { Wariant } from '../engine/typy.js';
 import { type Pierscien, polePierscienia } from '../geo/geometria.js';
-import { ZASTRZEZENIE } from '../tools/tekst.js';
+import { zastrzezenie } from '../tools/tekst.js';
 import { WERSJA } from '../zasoby.js';
 
 /**
@@ -35,7 +35,7 @@ const r = (v: number) => {
   return s.includes('.') ? s : `${s}.`;
 };
 
-export function ifc(a: Analiza, w: Wariant | undefined): string {
+export function ifc(a: Analiza, w: Wariant | undefined, podpis = zastrzezenie()): string {
   const linie: string[] = [];
   const e = (tresc: string): string => {
     linie.push(`#${linie.length + 1}=${tresc};`);
@@ -44,7 +44,7 @@ export function ifc(a: Analiza, w: Wariant | undefined): string {
   const d = a.wynik.dzialka;
   const teraz = Math.floor(Date.now() / 1000);
   const osoba = e(`IFCPERSON($,$,${t('Działkowiec')},$,$,$,$,$)`);
-  const org = e(`IFCORGANIZATION($,${t('Działkowiec MCP')},${t(ZASTRZEZENIE)},$,$)`);
+  const org = e(`IFCORGANIZATION($,${t('Działkowiec MCP')},${t(podpis)},$,$)`);
   const osobaOrg = e(`IFCPERSONANDORGANIZATION(${osoba},${org},$)`);
   const program = e(`IFCAPPLICATION(${org},${t(WERSJA)},${t('Działkowiec MCP')},'dzialkowiec-mcp')`);
   const hist = e(`IFCOWNERHISTORY(${osobaOrg},${program},$,.ADDED.,$,$,$,${teraz})`);
@@ -67,7 +67,7 @@ export function ifc(a: Analiza, w: Wariant | undefined): string {
   const jednostki = e(`IFCUNITASSIGNMENT((${jedn.join(',')}))`);
   const nazwa = a.teren.nazwa;
   const projekt = e(
-    `IFCPROJECT('${guid()}',${hist},${t(`Koncepcja: działka ${nazwa}`)},${t(ZASTRZEZENIE)},$,$,$,(${kontekst}),${jednostki})`,
+    `IFCPROJECT('${guid()}',${hist},${t(`Koncepcja: działka ${nazwa}`)},${t(podpis)},$,$,$,(${kontekst}),${jednostki})`,
   );
 
   const miejsce = (wzgledem: string, z = 0): string => {

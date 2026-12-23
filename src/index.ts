@@ -12,14 +12,18 @@ const argumenty = process.argv.slice(2);
 
 if (argumenty.includes('--version') || argumenty.includes('-v')) {
   console.log(WERSJA);
-} else if (argumenty.includes('--help') || argumenty.includes('-h')) {
+} else if (['--help', '-h', '--pomoc'].some((x) => argumenty.includes(x))) {
   console.log(`Działkowiec MCP ${WERSJA}
 
 Użycie:
   dzialkowiec-mcp                 serwer przez stdio (Claude Desktop, Claude Code, Gemini CLI, Cursor)
   dzialkowiec-mcp --http          serwer przez HTTP pod /mcp (ChatGPT, Claude w przeglądarce)
 
-Zmienne środowiskowe: PORT, HOST, DZIALKOWIEC_TOKEN, DZIALKOWIEC_ADRES_PUBLICZNY, DZIALKOWIEC_KATALOG
+Zmienne środowiskowe:
+  DZIALKOWIEC_KATALOG           gdzie zapisywać raporty (domyślnie ~/Dzialkowiec)
+  DZIALKOWIEC_STOPKA_AI=nie     bez wzmianki o AI w wynikach i plikach
+  PORT, HOST, DZIALKOWIEC_TOKEN, DZIALKOWIEC_ADRES_PUBLICZNY   tylko tryb --http
+
 Opis: https://github.com/wisniabobo/dzialkowiec-mcp`);
 } else if (argumenty.includes('--http')) {
   const { uruchomHttp } = await import('./http.js');

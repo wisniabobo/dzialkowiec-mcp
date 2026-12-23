@@ -1,7 +1,9 @@
 import type { Analiza, Teren } from '../analiza.js';
+import { KONFIG } from '../config.js';
 import type { PlanOgolny, StanPlanistyczny, StrefaPog } from '../data/plany.js';
 import type { Transakcja } from '../data/transakcje.js';
 import { POZA_ZASIEGIEM, type Zagrozenie } from '../data/zagrozenia.js';
+import type { PrzedzialCeny } from '../engine/cena.js';
 import { DOKLADNOSC, DOKLADNOSC_DOMOW, uzytkowa } from '../engine/pum.js';
 import { czyDomy, czyUzytkowa, RODZAJE } from '../engine/rodzaje.js';
 import type { Wariant, Zabudowa } from '../engine/typy.js';
@@ -13,8 +15,12 @@ import { przepis } from '../law/zrodla.js';
  * źródło, żeby model nie musiał zgadywać ani dopytywać.
  */
 
-export const ZASTRZEZENIE =
-  'Opracowanie automatyczne, przygotowane z pomocą AI. Przed decyzją sprawdź ostateczne dane w urzędzie i u architekta.';
+export const SPRAWDZ = 'Przed decyzją sprawdź ostateczne dane w urzędzie i u architekta.';
+/** Podpis pod wynikami. Wzmiankę o AI można wyłączyć, prośby o sprawdzenie danych nie. */
+export const zastrzezenie = (ai: boolean = KONFIG.stopkaAi): string =>
+  ai
+    ? `Opracowanie automatyczne, przygotowane z pomocą AI. ${SPRAWDZ}`
+    : `Koncepcja wstępna, policzona z publicznych rejestrów. ${SPRAWDZ}`;
 
 /** Liczba po polsku ze zwykłą spacją (twarda spacja kosztuje model dodatkowe tokeny). */
 export const pl = (v: number, m = 0): string =>
@@ -249,6 +255,21 @@ export function opisTransakcji(t: Transakcja[], rodzaj: string, promien: number,
         [x.rynek && `rynek ${x.rynek}`, x.opis].filter(Boolean).join(', '),
       ].join(' | '),
     ),
-    'To surowe ceny z aktów, bez wyceny. Jeśli szacujesz wartość, zaznacz, że to Twój szacunek, i podaj, na których transakcjach go opierasz.',
+    'To surowe ceny z aktów, bez wyceny.',
   );
+}
+
+export function opisCeny(p: PrzedzialCeny | null, t: Teren): string {
+  if (!p) return 'Szacunek ceny: za mało podobnych transakcji (potrzeba co najmniej pięciu). Zwiększ promień.';
+  return `Szacunek ceny, bardzo, bardzo orientacyjny: ${pl(p.calosc.dolny)}–${pl(p.calosc.gorny)} zł za ${pl(t.dzialka.powierzchnia)} m². To środkowa połowa cen z ${p.ile} transakcji podobnej wielkości (${pl(p.zaMetr.dolny)}–${pl(p.zaMetr.gorny)} zł/m², mediana ${pl(p.zaMetr.srodek)}). Nie uwzględnia planu, kształtu ani uzbrojenia i nie zastępuje rzeczoznawcy.`;
+}
+
+export function opisInwestora(
+  i: { powierzchnia: number; cena_m2: number; koszt_m2: number; marza_proc: number },
+  grunt: number,
+): string {
+  const wzor = `${pl(i.powierzchnia)} m² × (${pl(i.cena_m2)} zł − ${pl(i.marza_proc)}% marży − ${pl(i.koszt_m2)} zł kosztu)`;
+  return grunt > 0
+    ? `Rachunek dewelopera (metoda pozostałościowa, liczby użytkownika): za grunt najwyżej ok. ${pl(grunt)} zł = ${wzor}.`
+    : `Rachunek dewelopera (liczby użytkownika): na grunt nic nie zostaje, bo ${wzor} daje ${pl(grunt)} zł.`;
 }

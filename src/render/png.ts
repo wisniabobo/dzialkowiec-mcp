@@ -1,7 +1,7 @@
 import { initWasm, Resvg } from '@resvg/resvg-wasm';
 import { zasob } from '../zasoby.js';
 
-const CZCIONKI = [400, 500, 600].flatMap((w) => ['latin', 'latin-ext'].map((s) => `barlow-${s}-${w}.ttf`));
+const CZCIONKI = [400, 500, 600].map((w) => `barlow-${w}.ttf`);
 let gotowe: Promise<Uint8Array[]> | null = null;
 
 /** Rasteryzator ładujemy dopiero przy pierwszym rysunku: moduł WASM waży ponad 2 MB. */

@@ -4,18 +4,19 @@ import { z } from 'zod';
 import * as A from './analiza.js';
 import { BladZrodla, sprobuj } from './data/http.js';
 import { rysunekPlanu, uchwalyPlanu } from './data/plany.js';
-import { pobierzTransakcje } from './data/transakcje.js';
+import { pobierzTransakcje, type Transakcja } from './data/transakcje.js';
 import { type Uchwala, wczytajUchwale, wyciagZUchwaly } from './data/uchwala.js';
 import { KATEGORIE, type Kategoria } from './data/zagrozenia.js';
+import { CYTAT_O_CENIE, cenaGruntuDlaInwestora, przedzialCeny } from './engine/cena.js';
 import type { Ustalenia, Zabudowa } from './engine/typy.js';
 import { dxf } from './export/dxf.js';
 import { glb } from './export/glb.js';
 import { ifc } from './export/ifc.js';
 import { csv, geojson } from './export/plaskie.js';
 import { doPuwg } from './geo/dzialka.js';
-import { INSTRUKCJE } from './instrukcje.js';
+import { instrukcje } from './instrukcje.js';
+import { raportPdf } from './render/pdf.js';
 import { svgNaPng } from './render/png.js';
-import { raport } from './render/raport.js';
 import { rysujRzut } from './render/rzut.js';
 import { zbudujScene } from './render/scena.js';
 import * as T from './tools/tekst.js';
@@ -194,53 +195,76 @@ const dataMiesiecyTemu = (n: number): string => {
   return d.toISOString().slice(0, 10);
 };
 
+export interface OpcjePlikow {
+  wniosek?: string;
+  /** Wzmianka o AI w stopkach plików. */
+  stopkaAi?: boolean;
+  /** Osobny arkusz z orientacyjnym przedziałem ceny. */
+  szacunekCeny?: boolean;
+}
+
+/** Kolejne promienie szukania podobnych transakcji [m]: im dalej, tym gorsze porównanie, więc od najbliższych. */
+const PROMIENIE_CEN = [1500, 3000, 6000];
+
+/** Transakcje z najmniejszego promienia, w którym jest dość podobnych działek do podania przedziału. */
+async function transakcjeDoCeny(t: A.Teren, odDaty: string) {
+  let wynik: { lista: Transakcja[]; promien: number } = { lista: [], promien: 0 };
+  for (const promien of PROMIENIE_CEN) {
+    const punkt = doPuwg(t.dzialka, { x: 0, y: 0 });
+    wynik = { lista: await pobierzTransakcje({ punkt, rodzaj: 'dzialki', promien, odDaty }), promien };
+    if (przedzialCeny(wynik.lista, t.dzialka.powierzchnia)) break;
+  }
+  return wynik;
+}
+
 /** Komplet plików dla jednej analizy. Brak któregoś źródła nie zatrzymuje raportu. */
 export async function plikiRaportu(
   a: A.Analiza,
-  wniosek?: string,
+  o: OpcjePlikow = {},
 ): Promise<{ nazwa: string; dane: Buffer; mime: string }[]> {
   const t = a.teren;
+  const podpis = T.zastrzezenie(o.stopkaAi);
   const odDaty = dataMiesiecyTemu(24);
   const plan = await A.plan(t);
-  const [zagrozenia, transakcje, rysunek, czcionki, widok] = await Promise.all([
+  const [zagrozenia, transakcje, rysunek, widok] = await Promise.all([
     A.zagrozenia(t, plan),
-    sprobuj(pobierzTransakcje({ punkt: doPuwg(t.dzialka, { x: 0, y: 0 }), rodzaj: 'dzialki', promien: 1500, odDaty })),
-    plan.mpzp.jest ? sprobuj(rysunekPlanu(t.dzialka, 900)) : null,
-    zasob('czcionki.css'),
+    o.szacunekCeny ? sprobuj(transakcjeDoCeny(t, odDaty)) : null,
+    plan.mpzp.jest ? sprobuj(rysunekPlanu(t.dzialka, 1400)) : null,
     zasob('widok.html'),
   ]);
   const w = a.wynik.warianty[0];
-  const html = raport({
+  const scena = zbudujScene(a, podpis);
+  const pdf = await raportPdf({
     a,
+    scena,
     plan,
     zagrozenia,
-    transakcje: transakcje.ok ? transakcje.dane : [],
-    odDaty,
-    rzuty: a.wynik.warianty.map((_, i) => rzutSvg(a, i, i === 0 ? 900 : 600)),
-    rysunekPlanu:
-      rysunek?.ok && rysunek.dane
-        ? `data:image/png;base64,${PNG.sync.write(rysunek.dane.png).toString('base64')}`
-        : undefined,
-    wniosek,
-    czcionki: czcionki.toString('utf8'),
+    rysunekPlanu: rysunek?.ok && rysunek.dane ? rysunek.dane.png : undefined,
+    wniosek: o.wniosek,
+    transakcje: o.szacunekCeny
+      ? { odDaty, ...(transakcje?.ok ? transakcje.dane : { lista: [], promien: PROMIENIE_CEN.at(-1) as number }) }
+      : undefined,
+    zastrzezenie: podpis,
+    data: new Date(),
   });
-  const scena = JSON.stringify(zbudujScene(a)).replaceAll('<', '\\u003c');
-  const model3d = widok.toString('utf8').replace('/*SCENA*/', () => `window.__SCENA__=${scena}`);
+  const model3d = widok
+    .toString('utf8')
+    .replace('/*SCENA*/', () => `window.__SCENA__=${JSON.stringify(scena).replaceAll('<', '\\u003c')}`);
   const plik = (nazwa: string, dane: string | Buffer, mime: string) => ({
     nazwa,
     dane: Buffer.isBuffer(dane) ? dane : Buffer.from(dane),
     mime,
   });
   return [
-    plik('raport.html', html, 'text/html; charset=utf-8'),
+    plik('raport.pdf', pdf, 'application/pdf'),
     ...(w
       ? [
           plik('model-3d.html', model3d, 'text/html; charset=utf-8'),
-          plik('koncepcja.dxf', dxf(a, w), 'image/vnd.dxf'),
-          plik('koncepcja.ifc', ifc(a, w), 'application/x-step'),
-          plik('koncepcja.glb', glb(a, w), 'model/gltf-binary'),
-          plik('koncepcja.geojson', geojson(a, w), 'application/geo+json'),
-          plik('zestawienie.csv', csv(a), 'text/csv; charset=utf-8'),
+          plik('koncepcja.dxf', dxf(a, w, podpis), 'image/vnd.dxf'),
+          plik('koncepcja.ifc', ifc(a, w, podpis), 'application/x-step'),
+          plik('koncepcja.glb', glb(a, w, podpis), 'model/gltf-binary'),
+          plik('koncepcja.geojson', geojson(a, w, podpis), 'application/geo+json'),
+          plik('zestawienie.csv', csv(a, podpis), 'text/csv; charset=utf-8'),
         ]
       : []),
   ];
@@ -254,7 +278,7 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
       version: WERSJA,
       websiteUrl: 'https://github.com/wisniabobo/dzialkowiec-mcp',
     },
-    { instructions: INSTRUKCJE },
+    { instructions: instrukcje() },
   );
   const odczyt = { readOnlyHint: true, openWorldHint: true } as const;
 
@@ -416,18 +440,36 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
     {
       title: 'Ceny transakcyjne',
       description:
-        'Surowe transakcje działek lub mieszkań z Rejestru Cen Nieruchomości wokół działki. Bez średnich i wyceny.',
+        'Surowe transakcje działek lub mieszkań z Rejestru Cen Nieruchomości wokół działki. Na prośbę: bardzo orientacyjny przedział ceny.',
       inputSchema: z.object({
         dzialka,
         rodzaj: z.enum(['dzialki', 'lokale']).default('dzialki'),
         promien: z.number().int().min(200).max(5000).default(1500).describe('m'),
         miesiecy: z.number().int().min(3).max(60).default(24),
         ile: z.number().int().min(5).max(60).default(20),
+        szacunek: z.boolean().optional().describe('dodaj przedział ceny; tylko gdy użytkownik o niego prosi'),
+        inwestor: z
+          .object({
+            powierzchnia: z.number().positive().describe('m² do sprzedania, np. PUM'),
+            cena_m2: z.number().positive().describe('zł, cena sprzedaży'),
+            koszt_m2: z.number().positive().describe('zł, pełny koszt budowy'),
+            marza_proc: z.number().min(0).max(60).default(20),
+          })
+          .optional()
+          .describe('ile najwyżej można dać za grunt przy liczbach podanych przez użytkownika'),
       }),
       annotations: odczyt,
     },
     bezpiecznie(
-      async (p: { dzialka: string; rodzaj: 'dzialki' | 'lokale'; promien: number; miesiecy: number; ile: number }) => {
+      async (p: {
+        dzialka: string;
+        rodzaj: 'dzialki' | 'lokale';
+        promien: number;
+        miesiecy: number;
+        ile: number;
+        szacunek?: boolean;
+        inwestor?: { powierzchnia: number; cena_m2: number; koszt_m2: number; marza_proc: number };
+      }) => {
         const t = await znajdz(p.dzialka);
         const odDaty = dataMiesiecyTemu(p.miesiecy);
         const tr = await pobierzTransakcje({
@@ -436,7 +478,22 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
           promien: p.promien,
           odDaty,
         });
-        return tekst(T.opisTransakcji(tr, p.rodzaj === 'dzialki' ? 'działki' : 'mieszkania', p.promien, odDaty, p.ile));
+        const i = p.inwestor;
+        return tekst(
+          T.opisTransakcji(tr, p.rodzaj === 'dzialki' ? 'działki' : 'mieszkania', p.promien, odDaty, p.ile),
+          p.szacunek && p.rodzaj === 'dzialki' && T.opisCeny(przedzialCeny(tr, t.dzialka.powierzchnia), t),
+          i &&
+            T.opisInwestora(
+              i,
+              cenaGruntuDlaInwestora({
+                powierzchnia: i.powierzchnia,
+                cenaM2: i.cena_m2,
+                kosztM2: i.koszt_m2,
+                marza: i.marza_proc / 100,
+              }),
+            ),
+          (p.szacunek || i) && CYTAT_O_CENIE,
+        );
       },
     ),
   );
@@ -446,7 +503,7 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
     {
       title: 'Raport i pliki CAD',
       description:
-        'Tworzy raport do druku, model 3D oraz pliki DXF, IFC, GLB, GeoJSON i CSV. Użyj po policz_chlonnosc.',
+        'Tworzy raport PDF (plan w skali, warianty, zagrożenia), model 3D oraz pliki DXF, IFC, GLB, GeoJSON i CSV. Użyj po policz_chlonnosc.',
       inputSchema: z.object({
         analiza: z.string().max(12).describe('identyfikator z policz_chlonnosc'),
         wniosek: z
@@ -454,10 +511,12 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
           .max(4000)
           .optional()
           .describe('Twoje podsumowanie dla klienta, prostym językiem; trafi na początek raportu'),
+        szacunek_ceny: z.boolean().optional().describe('arkusz z bardzo orientacyjną ceną; tylko na prośbę'),
+        stopka_ai: z.boolean().optional().describe('false usuwa z plików wzmiankę o AI'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
-    bezpiecznie(async (p: { analiza: string; wniosek?: string }) => {
+    bezpiecznie(async (p: { analiza: string; wniosek?: string; szacunek_ceny?: boolean; stopka_ai?: boolean }) => {
       const a = A.analiza(p.analiza);
       if (!a)
         throw new BladZrodla(
@@ -465,13 +524,17 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
           `nie ma analizy ${p.analiza} w pamięci. Policz ją ponownie przez policz_chlonnosc`,
           404,
         );
-      const pliki = await plikiRaportu(a, p.wniosek);
+      const pliki = await plikiRaportu(a, {
+        wniosek: p.wniosek,
+        szacunekCeny: p.szacunek_ceny,
+        stopkaAi: p.stopka_ai,
+      });
       const nazwa = `${a.teren.ewid[0]?.id.replace(/[^\w.-]/g, '-') ?? 'dzialka'}_${a.id}`;
       const zapisane = await o.zapisz(nazwa, pliki);
       const w = tekst(
         `Gotowe pliki dla ${a.teren.nazwa}:`,
         ...zapisane.map((f) => `- ${f.nazwa}: ${f.uri}`),
-        'Raport otwiera się w przeglądarce; PDF powstaje przez Drukuj → Zapisz jako PDF.',
+        'DXF otworzysz bez AutoCAD-a, np. w darmowym LibreCAD albo QCAD; model-3d.html w każdej przeglądarce.',
       );
       return w;
     }),

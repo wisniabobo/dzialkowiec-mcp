@@ -3,7 +3,7 @@ import { pietra } from '../engine/pietra.js';
 import type { Wariant } from '../engine/typy.js';
 import { doPuwg } from '../geo/dzialka.js';
 import { type Obszar, type Pierscien, type Punkt, punktWewnetrzny } from '../geo/geometria.js';
-import { ZASTRZEZENIE } from '../tools/tekst.js';
+import { zastrzezenie } from '../tools/tekst.js';
 
 /**
  * DXF R12 (ASCII): najstarszy format, który bez pytań otwiera każdy CAD. Współrzędne w PUWG 1992,
@@ -52,7 +52,7 @@ const CP1250: Record<string, number> = {
 const naCp1250 = (s: string) =>
   Buffer.from([...s].map((c) => CP1250[c] ?? (c.charCodeAt(0) < 128 ? c.charCodeAt(0) : 63)));
 
-export function dxf(a: Analiza, w: Wariant | undefined): Buffer {
+export function dxf(a: Analiza, w: Wariant | undefined, podpis = zastrzezenie()): Buffer {
   const d = a.wynik.dzialka;
   const o: string[] = [];
   const g = (kod: number, v: string | number) => o.push(String(kod), String(v));
@@ -182,7 +182,7 @@ export function dxf(a: Analiza, w: Wariant | undefined): Buffer {
     `${a.teren.nazwa}   ${w ? `${w.nazwa}, PUM ${Math.round(w.powierzchnie.pum)} m²` : ''}`,
     1.6,
   );
-  tekst({ x: lewo, y: dol - 9 }, ZASTRZEZENIE, 1.1);
+  tekst({ x: lewo, y: dol - 9 }, podpis, 1.1);
   g(0, 'ENDSEC');
   g(0, 'EOF');
   return naCp1250(`${o.join('\r\n')}\r\n`);

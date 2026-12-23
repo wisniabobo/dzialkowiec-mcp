@@ -5,6 +5,7 @@ import {
   odleglosc,
   odlegloscOdOdcinka,
   type Pierscien,
+  type Prostokat,
   type Punkt,
   punktWewnetrzny,
   ramka,
@@ -54,6 +55,8 @@ export interface OpcjeRzutu {
   szerokosc?: number;
   /** Ile metrów otoczenia pokazać wokół działki. */
   margines?: number;
+  /** Dokładny kadr w metrach; potrzebny, gdy rysunek ma mieć zadaną skalę na papierze. */
+  okno?: Prostokat;
   tytul?: string;
   wariant?: Wariant;
   obszarZabudowy?: Obszar;
@@ -66,10 +69,10 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
   const W = o.szerokosc ?? 900;
   const b = ramka(d.obrys.flat());
   const m = o.margines ?? Math.max(12, Math.min(30, Math.max(b.maxX - b.minX, b.maxY - b.minY) * 0.22));
-  const x0 = b.minX - m;
-  const y1 = b.maxY + m;
-  const szer = b.maxX - b.minX + 2 * m;
-  const wys = b.maxY - b.minY + 2 * m;
+  const x0 = o.okno?.minX ?? b.minX - m;
+  const y1 = o.okno?.maxY ?? b.maxY + m;
+  const szer = o.okno ? o.okno.maxX - o.okno.minX : b.maxX - b.minX + 2 * m;
+  const wys = o.okno ? o.okno.maxY - o.okno.minY : b.maxY - b.minY + 2 * m;
   const s = W / szer;
   const H = Math.round(wys * s);
   const stopka = o.legenda === false ? 0 : 46;
@@ -210,6 +213,9 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
         `<g paint-order="stroke" stroke="#fff" stroke-width="3">${tekst(sr, pl(y.m), pismo * 0.82, `fill="${BARWY.czerwien}" font-weight="600"`)}</g>`,
       );
     }
+
+  // Podpis pod rysunkiem ma własne białe tło, żeby nie mieszał się z budynkami sąsiadów.
+  if (stopka) c.push(`<rect x="0" y="${H}" width="${W}" height="${stopka}" fill="${BARWY.tlo}"/>`);
 
   // Północ i podziałka
   const nx = W - 26;

@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, context } from 'esbuild';
-import { woffNaTtf } from './fonty.mjs';
+
 
 const katalog = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(katalog, 'dist');
@@ -19,9 +19,19 @@ const katalogCzcionek = (rodzina) => dirname(wymagaj.resolve(`@fontsource/${rodz
 const czcionka = (rodzina, podzbior, waga, roz) =>
   readFile(join(katalogCzcionek(rodzina), 'files', `${rodzina}-${podzbior}-${waga}-normal.${roz}`));
 
-for (const waga of [400, 500, 600])
-  for (const p of ['latin', 'latin-ext'])
-    await writeFile(join(zasoby, `barlow-${p}-${waga}.ttf`), woffNaTtf(await czcionka('barlow', p, waga, 'woff')));
+/** Pełne kroje TTF do rysunków PNG i raportu PDF. */
+const krojTtf = (rodzina, odmiana) => {
+  const katalogKroju = dirname(wymagaj.resolve(`@expo-google-fonts/${rodzina}/package.json`));
+  const nazwa = rodzina === 'barlow' ? 'Barlow' : 'BarlowCondensed';
+  return join(katalogKroju, odmiana, `${nazwa}_${odmiana}.ttf`);
+};
+for (const [rodzina, odmiana, plik] of [
+  ['barlow', '400Regular', 'barlow-400.ttf'],
+  ['barlow', '500Medium', 'barlow-500.ttf'],
+  ['barlow', '600SemiBold', 'barlow-600.ttf'],
+  ['barlow-condensed', '600SemiBold', 'barlow-condensed-600.ttf'],
+])
+  await copyFile(krojTtf(rodzina, odmiana), join(zasoby, plik));
 await copyFile(join(dirname(wymagaj.resolve('@resvg/resvg-wasm')), 'index_bg.wasm'), join(zasoby, 'resvg.wasm'));
 
 /** Czcionki wpisane w CSS: widok i raport działają bez dostępu do sieci. */
@@ -69,6 +79,20 @@ const widok = {
   },
 };
 
+/**
+ * Dane o znakach Unicode biblioteka czyta w Node z osobnego pliku obok siebie, którego w paczce nie ma.
+ * Wersja przeglądarkowa ma je wpisane w kod.
+ */
+const daneZnakow = {
+  name: 'dane-znakow',
+  setup(b) {
+    b.onResolve({ filter: /^#binary-trie$/ }, (a) => ({ path: join(a.resolveDir, PLIK_ZNAKOW) }));
+  },
+};
+const PLIK_ZNAKOW = JSON.parse(
+  await readFile(join(katalog, 'node_modules/unicode-properties/package.json'), 'utf8'),
+).imports['#binary-trie'].default;
+
 const wspolne = { bundle: true, minify: true, legalComments: 'none', logLevel: 'warning' };
 const zadania = [
   {
@@ -81,6 +105,7 @@ const zadania = [
     splitting: true,
     minify: false,
     chunkNames: '[name]-[hash]',
+    plugins: [daneZnakow],
     banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
   },
   {

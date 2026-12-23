@@ -2,7 +2,7 @@ import type { Analiza } from '../analiza.js';
 import { RODZAJE } from '../engine/rodzaje.js';
 import type { Wariant, Zabudowa } from '../engine/typy.js';
 import type { Obszar, Pierscien, Punkt } from '../geo/geometria.js';
-import { dokladnosc, ZASTRZEZENIE } from '../tools/tekst.js';
+import { dokladnosc, zastrzezenie } from '../tools/tekst.js';
 
 /**
  * Scena dla widoku 3D: same współrzędne i liczby, bez logiki. Trafia do widżetu w `_meta`,
@@ -133,7 +133,7 @@ function wariant(w: Wariant, rodzaj: Zabudowa): ScenaWariantu {
   };
 }
 
-export function zbudujScene(a: Analiza): Scena {
+export function zbudujScene(a: Analiza, podpis = zastrzezenie()): Scena {
   const { teren: t, wynik: c } = a;
   const e = t.ewid[0];
   return {
@@ -170,7 +170,7 @@ export function zbudujScene(a: Analiza): Scena {
     dzwignie: c.dzwignie,
     uwagi: c.uwagi,
     warianty: c.warianty.map((w) => wariant(w, c.zabudowa)),
-    zastrzezenie: ZASTRZEZENIE,
+    zastrzezenie: podpis,
     dokladnosc: dokladnosc(c.zabudowa),
   };
 }

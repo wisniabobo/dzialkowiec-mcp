@@ -850,18 +850,19 @@ function policzDzwignie(uklady: Uklady, x: Kontekst, baza: Kandydat, dolicz: (n:
     if (zysk > start * 0.01) wynik.push({ zmiana, pum: Math.round(zysk) });
   };
   if (l.intensywnosc < Infinity)
-    sprawdz(`intensywność ${pl(l.intensywnosc, 2)} → ${pl(l.intensywnosc + 0.2, 2)}`, {
+    sprawdz(`intensywność z ${pl(l.intensywnosc, 2)} na ${pl(l.intensywnosc + 0.2, 2)}`, {
       ...l,
       intensywnosc: l.intensywnosc + 0.2,
     });
   if (l.zabudowa < Infinity)
-    sprawdz(`powierzchnia zabudowy ${proc(l.zabudowa)} → ${proc(l.zabudowa + 0.05)}`, {
+    sprawdz(`powierzchnia zabudowy z ${proc(l.zabudowa)} na ${proc(l.zabudowa + 0.05)}`, {
       ...l,
       zabudowa: l.zabudowa + 0.05,
     });
-  if (l.zielen > 0.1) sprawdz(`zieleń ${proc(l.zielen)} → ${proc(l.zielen - 0.05)}`, { ...l, zielen: l.zielen - 0.05 });
+  if (l.zielen > 0.1)
+    sprawdz(`zieleń z ${proc(l.zielen)} na ${proc(l.zielen - 0.05)}`, { ...l, zielen: l.zielen - 0.05 });
   if (l.miejscNaMieszkanie >= 0.75)
-    sprawdz(`parking ${pl(l.miejscNaMieszkanie, 2)} → ${pl(l.miejscNaMieszkanie - 0.25, 2)} miejsca na mieszkanie`, {
+    sprawdz(`parking z ${pl(l.miejscNaMieszkanie, 2)} na ${pl(l.miejscNaMieszkanie - 0.25, 2)} miejsca na mieszkanie`, {
       ...l,
       miejscNaMieszkanie: l.miejscNaMieszkanie - 0.25,
     });

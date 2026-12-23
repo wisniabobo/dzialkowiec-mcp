@@ -568,5 +568,5 @@ ustawMotyw();
 if (window.__SCENA__) pokaz(window.__SCENA__);
 else
   void polacz().catch(() => {
-    arkusz.innerHTML = '<p class="stan">Ten widok działa wewnątrz rozmowy z asystentem AI.</p>';
+    arkusz.innerHTML = '<p class="stan">Ten widok otwiera się wewnątrz rozmowy, w której policzono chłonność.</p>';
   });

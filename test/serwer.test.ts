@@ -1,9 +1,10 @@
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { createMcpHandler } from '@modelcontextprotocol/server';
+import { extractText, getDocumentProxy } from 'unpdf';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Scena } from '../src/render/scena.js';
 import { utworzSerwer, WIDOK } from '../src/server.js';
-import { ZASTRZEZENIE } from '../src/tools/tekst.js';
+import { zastrzezenie } from '../src/tools/tekst.js';
 import { uzyjNagran } from './nagrania.js';
 
 const DZIALKA = '126104_9.0045.1/111';
@@ -85,7 +86,7 @@ describe('serwer MCP', () => {
     expect(w.tekst).toContain(`PUM ${v?.pum} m²`);
     expect(v?.intensywnosc).toBeLessThanOrEqual(1.5);
     expect(v?.wysokosc).toBeLessThanOrEqual(16);
-    expect(scena.zastrzezenie).toBe(ZASTRZEZENIE);
+    expect(scena.zastrzezenie).toBe(zastrzezenie());
     // Geometria nie może trafić do kontekstu modelu.
     expect(w.tekst.length).toBeLessThan(3500);
     expect(w.structuredContent).toBeUndefined();
@@ -100,24 +101,45 @@ describe('serwer MCP', () => {
       parking: 1.2,
     });
     const id = a.tekst.match(/analiza (\w{6})/)?.[1];
-    const r = await wolaj('przygotuj_raport', { analiza: id, wniosek: 'Test <script>alert(1)</script>' });
-    expect(r.isError).toBeFalsy();
+    const tresc = async (args: Record<string, unknown>) => {
+      zapisane.length = 0;
+      const r = await wolaj('przygotuj_raport', { analiza: id, ...args });
+      expect(r.isError, r.tekst).toBeFalsy();
+      const pdf = await getDocumentProxy(
+        new Uint8Array(zapisane.find((p) => p.nazwa === 'raport.pdf')?.dane ?? Buffer.alloc(0)),
+      );
+      const { text, totalPages } = await extractText(pdf, { mergePages: true });
+      return { t: text.replace(/\s+/g, ' '), stron: totalPages };
+    };
     const plik = (n: string) => zapisane.find((p) => p.nazwa === n)?.dane.toString('latin1') ?? '';
-    const html = zapisane.find((p) => p.nazwa === 'raport.html')?.dane.toString('utf8') ?? '';
+
+    const zwykly = await tresc({ wniosek: 'Kupować, ale taniej. Zażółć gęślą jaźń.' });
     expect(zapisane.map((p) => p.nazwa).sort()).toEqual([
       'koncepcja.dxf',
       'koncepcja.geojson',
       'koncepcja.glb',
       'koncepcja.ifc',
       'model-3d.html',
-      'raport.html',
+      'raport.pdf',
       'zestawienie.csv',
     ]);
-    expect(html).toContain(ZASTRZEZENIE);
-    expect(html).not.toContain('<script>alert');
+    expect(zwykly.stron).toBeGreaterThanOrEqual(7);
+    expect(zwykly.t).toContain('Zażółć gęślą jaźń');
+    expect(zwykly.t).toContain('przygotowane z pomocą AI');
+    expect(zwykly.t).toMatch(/Skala 1:(200|250|500|1000)/);
+    expect(zwykly.t).not.toContain('bardzo, bardzo orientacyjnie');
     expect(plik('koncepcja.ifc')).toContain("FILE_SCHEMA(('IFC4'))");
     expect(plik('koncepcja.dxf')).toContain('AC1009');
     expect(plik('koncepcja.glb').startsWith('glTF')).toBe(true);
+
+    const bezAi = await tresc({ stopka_ai: false, szacunek_ceny: true });
+    for (const p of zapisane) {
+      const czysty = p.nazwa === 'raport.pdf' ? bezAi.t : p.dane.toString('utf8');
+      expect(czysty, p.nazwa).not.toMatch(/z pomocą AI|asystent/i);
+    }
+    expect(bezAi.t).toContain('sprawdź ostateczne dane w urzędzie');
+    expect(bezAi.t).toContain('bardzo, bardzo orientacyjnie');
+    expect(bezAi.t).toContain('drugiej takiej działki ani nieruchomości');
   });
 
   it('błędy są zrozumiałe i nie zrywają rozmowy', async () => {

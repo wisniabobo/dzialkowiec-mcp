@@ -4,7 +4,7 @@ import type { AddressInfo } from 'node:net';
 import { localhostHostValidation, localhostOriginValidation, toNodeHandler } from '@modelcontextprotocol/node';
 import { createMcpHandler } from '@modelcontextprotocol/server';
 import { utworzSerwer } from './server.js';
-import { ZASTRZEZENIE } from './tools/tekst.js';
+import { zastrzezenie } from './tools/tekst.js';
 import { WERSJA } from './zasoby.js';
 
 export interface OpcjeHttp {
@@ -139,7 +139,7 @@ export async function uruchomHttp(o: OpcjeHttp = {}): Promise<{ port: number; za
     if (url.pathname === '/zdrowie')
       return odpowiedz(res, 200, JSON.stringify({ ok: true, wersja: WERSJA }), 'application/json');
     if (url.pathname === '/')
-      return odpowiedz(res, 200, `Działkowiec MCP ${WERSJA}\nAdres dla klienta MCP: ${baza}/mcp\n${ZASTRZEZENIE}\n`);
+      return odpowiedz(res, 200, `Działkowiec MCP ${WERSJA}\nAdres dla klienta MCP: ${baza}/mcp\n${zastrzezenie()}\n`);
 
     const plik = url.pathname.match(/^\/pliki\/([\w-]{20,})\/([^/]+)$/);
     if (plik && req.method === 'GET') {

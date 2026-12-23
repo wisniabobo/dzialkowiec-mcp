@@ -15,6 +15,11 @@ export const KONFIG = {
     process.env.DZIALKOWIEC_OVERPASS_URL ||
     'https://overpass-api.de/api/interpreter,https://overpass.private.coffee/api/interpreter,https://overpass.kumi.systems/api/interpreter'
   ).split(','),
+  /**
+   * Czy w wynikach i plikach ma być wzmianka, że powstały z pomocą AI. Prośba o sprawdzenie danych
+   * zostaje zawsze, bo dotyczy każdej koncepcji.
+   */
+  stopkaAi: !/^(nie|0|false|off)$/i.test(process.env.DZIALKOWIEC_STOPKA_AI ?? ''),
   /** Katalog na raporty i eksporty (tylko tryb lokalny). */
   katalog: process.env.DZIALKOWIEC_KATALOG || '',
 };
