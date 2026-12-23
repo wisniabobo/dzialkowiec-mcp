@@ -1,5 +1,5 @@
 // Buduje serwer do jednego katalogu dist: kod, widok 3D w jednym pliku HTML, czcionki i moduł WASM.
-import { chmod, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -91,7 +91,15 @@ const daneZnakow = {
 const PLIK_ZNAKOW = JSON.parse(await readFile(join(katalog, 'node_modules/unicode-properties/package.json'), 'utf8'))
   .imports['#binary-trie'].default;
 
-const wspolne = { bundle: true, minify: true, legalComments: 'none', logLevel: 'warning' };
+const { version: wersja } = JSON.parse(await readFile(join(katalog, 'package.json'), 'utf8'));
+const wspolne = {
+  bundle: true,
+  minify: true,
+  legalComments: 'none',
+  logLevel: 'warning',
+  metafile: true,
+  define: { __WERSJA__: JSON.stringify(wersja) },
+};
 const zadania = [
   {
     ...wspolne,
@@ -118,6 +126,26 @@ const zadania = [
   },
 ];
 
+/** Treść licencji wszystkich bibliotek, których kod trafił do paczki. */
+async function licencje(wyniki) {
+  const pakiety = new Set(['@expo-google-fonts/barlow', '@expo-google-fonts/barlow-condensed']);
+  for (const w of wyniki)
+    for (const p of Object.keys(w.metafile.inputs)) {
+      const m = p.match(/^.*node_modules\/((?:@[^/]+\/)?[^/]+)\//);
+      if (m) pakiety.add(m[1]);
+    }
+  const opisy = await Promise.all(
+    [...pakiety].sort().map(async (nazwa) => {
+      const k = join(katalog, 'node_modules', nazwa);
+      const { version, license } = JSON.parse(await readFile(join(k, 'package.json'), 'utf8'));
+      const plik = (await readdir(k)).find((f) => /^(licen[cs]e|copying|ofl)/i.test(f));
+      const tresc = plik ? (await readFile(join(k, plik), 'utf8')).trim() : '';
+      return `${nazwa} ${version} (${license ?? 'licencja w treści'})\n\n${tresc}`;
+    }),
+  );
+  await writeFile(join(dist, 'LICENCJE.txt'), `${opisy.join(`\n\n${'-'.repeat(80)}\n\n`)}\n`);
+}
+
 if (obserwuj) for (const z of zadania) await (await context(z)).watch();
-else await Promise.all(zadania.map((z) => build(z)));
+else await licencje(await Promise.all(zadania.map((z) => build(z))));
 await chmod(join(dist, 'index.js'), 0o755).catch(() => {});

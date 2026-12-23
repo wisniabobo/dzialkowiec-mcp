@@ -1,0 +1,26 @@
+name: Zły wynik
+description: Narzędzie policzyło coś inaczej, niż jest naprawdę
+labels: [wynik]
+body:
+  - type: input
+    id: dzialka
+    attributes:
+      label: Działka
+      description: Identyfikator, obręb z numerem albo współrzędne. Nie podawaj danych właściciela.
+      placeholder: 126102_9.0042.796
+    validations:
+      required: true
+  - type: textarea
+    id: bylo
+    attributes:
+      label: Co wyszło
+      description: Najlepiej wklej odpowiedź narzędzia razem z limitami.
+    validations:
+      required: true
+  - type: textarea
+    id: powinno
+    attributes:
+      label: Jak jest naprawdę i skąd to wiadomo
+      description: Zapis planu, projekt, wypis z rejestru, przepis.
+    validations:
+      required: true

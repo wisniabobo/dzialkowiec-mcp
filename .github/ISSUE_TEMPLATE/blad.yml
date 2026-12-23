@@ -1,0 +1,22 @@
+name: Coś nie działa
+description: Błąd programu, instalacji albo widoku
+labels: [blad]
+body:
+  - type: textarea
+    id: opis
+    attributes:
+      label: Co się dzieje i jak to powtórzyć
+    validations:
+      required: true
+  - type: input
+    id: program
+    attributes:
+      label: Program, z którego korzystasz
+      placeholder: Claude Desktop, ChatGPT, Gemini CLI…
+    validations:
+      required: true
+  - type: input
+    id: wersja
+    attributes:
+      label: Wersja Działkowca i system
+      placeholder: 0.1.0, Windows 11

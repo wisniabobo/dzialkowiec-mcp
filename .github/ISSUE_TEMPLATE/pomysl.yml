@@ -1,0 +1,15 @@
+name: Pomysł
+description: Czego brakuje przy ocenie działki
+labels: [pomysl]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Co próbujesz ustalić i jak robisz to dzisiaj
+    validations:
+      required: true
+  - type: textarea
+    id: zrodlo
+    attributes:
+      label: Skąd wziąć dane
+      description: Jeśli znasz publiczny rejestr, usługę albo przepis, podaj link.

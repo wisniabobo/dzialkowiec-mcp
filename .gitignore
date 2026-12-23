@@ -12,3 +12,6 @@ raporty/
 
 # surowe dane do nauki modelu (wiele GB, pobierane skryptami z katalogu nauka)
 dane-nauka/
+
+# paczki do wydania (npm run mcpb)
+paczki/
