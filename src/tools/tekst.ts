@@ -1,0 +1,199 @@
+import type { Analiza, Teren } from '../analiza.js';
+import type { PlanOgolny, StanPlanistyczny, StrefaPog } from '../data/plany.js';
+import type { Transakcja } from '../data/transakcje.js';
+import { POZA_ZASIEGIEM, type Zagrozenie } from '../data/zagrozenia.js';
+import type { Wariant } from '../engine/typy.js';
+import { przepis } from '../law/zrodla.js';
+
+/**
+ * Odpowiedzi dla modelu: krótkie linie zamiast JSON-a. Każda liczba ma jednostkę, a przy limitach jest
+ * źródło, żeby model nie musiał zgadywać ani dopytywać.
+ */
+
+export const ZASTRZEZENIE =
+  'Opracowanie automatyczne, przygotowane z pomocą AI. Przed decyzją sprawdź ostateczne dane w urzędzie i u architekta.';
+
+/** Liczba po polsku ze zwykłą spacją (twarda spacja kosztuje model dodatkowe tokeny). */
+export const pl = (v: number, m = 0): string =>
+  v.toLocaleString('pl-PL', { maximumFractionDigits: m }).replace(/[\u00a0\u202f]/g, ' ');
+export const proc = (v: number): string => `${pl(v * 100)}%`;
+const linie = (...l: (string | false | null | undefined)[]) => l.filter(Boolean).join('\n');
+
+export function naglowekDzialki(t: Teren): string {
+  const e = t.ewid[0];
+  if (!e) return '';
+  const gdzie = [e.gmina, `obręb ${e.obreb}`, `pow. ${e.powiat}`, `woj. ${e.wojewodztwo}`].join(', ');
+  return `${t.ewid.length > 1 ? `${t.ewid.length} działki: ` : 'Działka '}${t.ewid.map((x) => x.id).join(', ')} (${gdzie})`;
+}
+
+export function opisDzialki(t: Teren): string {
+  const k = t.ksztalt;
+  const boki = t.dzialka.boki
+    .filter((b) => b.dlugosc >= 3)
+    .slice(0, 12)
+    .map(
+      (b) =>
+        `${b.id} ${pl(b.dlugosc)} m ${b.strona}${b.sasiedztwo === 'nieznane' ? '' : ` (${b.sasiedztwo}${b.opis ? ` ${b.opis}` : ''})`}`,
+    )
+    .join('; ');
+  return linie(
+    naglowekDzialki(t),
+    `Powierzchnia ${pl(t.dzialka.powierzchnia)} m²${t.ewidencja?.powierzchnia ? ` (w ewidencji ${pl(t.ewidencja.powierzchnia)})` : ''}, wymiary ok. ${pl(k.dlugosc)} × ${pl(k.szerokosc)} m${k.regularnosc < 0.75 ? ', kształt nieregularny' : ''}${k.kwadrat16 ? '' : ', wąska: nie mieści kwadratu 16 × 16 m, więc dom może stanąć przy granicy (WT 2026 § 11 ust. 3)'}`,
+    `Boki: ${boki}`,
+    t.ewidencja &&
+      [
+        t.ewidencja.uzytki.length && `Użytki: ${t.ewidencja.uzytki.join(', ')}`,
+        t.ewidencja.wlasnosc && `właściciel: ${t.ewidencja.wlasnosc}`,
+      ]
+        .filter(Boolean)
+        .join('; '),
+    dojazd(t),
+  );
+}
+
+function dojazd(t: Teren): string {
+  const boki = t.dzialka.boki.filter((b) => b.sasiedztwo === 'droga');
+  return boki.length
+    ? `Dojazd: od boku ${boki.map((b) => b.id).join(', ')}. Sprawdź, czy to droga publiczna; jeśli prywatna, potrzebna służebność.`
+    : 'Dojazd: nie widać drogi przy działce. Brak dostępu do drogi publicznej blokuje budowę.';
+}
+
+const strefaTekst = (s: StrefaPog): string => {
+  const p = [
+    s.intensywnosc !== undefined && `intensywność do ${pl(s.intensywnosc, 2)}`,
+    s.wysokosc !== undefined && `wysokość do ${pl(s.wysokosc, 1)} m`,
+    s.zabudowa !== undefined && `zabudowa do ${proc(s.zabudowa)}`,
+    s.zielen !== undefined && `zieleń od ${proc(s.zielen)}`,
+  ].filter(Boolean);
+  return `${s.oznaczenie} ${s.nazwa.toLowerCase()}${p.length ? ` (${p.join(', ')})` : ''}`;
+};
+const ogolny = (p: PlanOgolny) => p.strefy.map(strefaTekst).join('; ') || 'strefa nieustalona';
+
+/** Co dziś wolno na działce i jaka jest droga do pozwolenia. */
+export function opisPlanu(p: StanPlanistyczny): string {
+  const obow = p.mpzp.akty.filter((a) => a.obowiazuje);
+  const wToku = p.mpzp.akty.filter((a) => !a.obowiazuje);
+  const wiersze: (string | false)[] = [];
+  switch (p.sciezka) {
+    case 'mpzp':
+      wiersze.push(
+        `Plan miejscowy: obowiązuje.${obow.map((a) => ` „${a.tytul}” (od ${a.od ?? '?'})`).join(';')}${p.mpzp.symbol ? ` Teren ${p.mpzp.symbol}.` : ' Symbol terenu odczytaj z rysunku (sprawdz_plan).'}`,
+        'Droga: pozwolenie na budowę zgodne z planem, bez decyzji WZ.',
+      );
+      break;
+    case 'wz-mozliwe':
+      wiersze.push(
+        'Plan miejscowy: brak. Plan ogólny obowiązuje, a działka leży w obszarze uzupełnienia zabudowy.',
+        `Droga: decyzja o warunkach zabudowy (urząd ma 90 dni, ważna 5 lat), potem pozwolenie na budowę. ${WZ_PRAWO}`,
+      );
+      break;
+    case 'wz-poza-ouz':
+      wiersze.push(
+        `Plan miejscowy: brak. Plan ogólny obowiązuje, ale działka leży POZA obszarem uzupełnienia zabudowy, więc na nowy budynek nie dostaniesz WZ (${przepis('UPZP', 'art. 61 ust. 1 pkt 1a')}).`,
+        'Droga: tylko plan miejscowy albo zintegrowany plan inwestycyjny (ZPI) za zgodą rady gminy.',
+      );
+      break;
+    case 'brak-planu-ogolnego':
+      wiersze.push(
+        `Plan miejscowy: brak. Uchwalonego planu ogólnego też nie ma w rejestrach. Wniosek o WZ złożony od 1 września 2026 r. nie da decyzji, dopóki plan ogólny nie wejdzie w życie (${przepis('UPZP_2023', 'art. 59 ust. 3')}).`,
+        'Droga: zapytaj sprzedającego o ważną decyzję WZ (starsza działa nadal) i urząd gminy o termin planu ogólnego. Bez ważnej WZ albo planu nowej budowy dziś tu nie rozpoczniesz.',
+      );
+      break;
+    default:
+      wiersze.push('Plan miejscowy: nie udało się ustalić, bo rejestry nie odpowiedziały. Sprawdź w urzędzie gminy.');
+  }
+  if (p.pog)
+    wiersze.push(
+      `Plan ogólny${p.pog.od ? ` (od ${p.pog.od})` : ''}: ${ogolny(p.pog)}${p.pog.srodmiejska ? '; zabudowa śródmiejska' : ''}`,
+    );
+  if (p.pogProjekt?.strefy.length)
+    wiersze.push(
+      `Projekt planu ogólnego (jeszcze nie obowiązuje): ${ogolny(p.pogProjekt)}${p.pogProjekt.ouz ? '; w obszarze uzupełnienia zabudowy' : ''}`,
+    );
+  if (wToku.length)
+    wiersze.push(
+      `W przygotowaniu: ${wToku.map((a) => `„${a.tytul}” (${a.status})`).join('; ')}. Gmina może zawiesić WZ.`,
+    );
+  return linie(...wiersze);
+}
+export const WZ_PRAWO =
+  'Od 1 stycznia 2027 r. do wniosku o WZ trzeba mieć prawo do dysponowania nieruchomością (Dz.U. 2026 poz. 781), więc zadbaj o zgodę właściciela w umowie przedwstępnej.';
+
+const ZNAK = { stop: 'STOP', uwaga: 'UWAGA', 'brak danych': 'BRAK DANYCH', ok: 'OK' } as const;
+
+/** Skrót: szczegóły tylko przy problemach, reszta w jednej linii. */
+export function opisZagrozen(z: Zagrozenie[], pelny = false): string {
+  const wazne = z.filter((x) => x.poziom === 'stop' || x.poziom === 'uwaga');
+  const nieznane = z.filter((x) => x.poziom === 'brak danych');
+  const dobre = z.filter((x) => x.poziom === 'ok');
+  const jeden = (x: Zagrozenie) =>
+    pelny
+      ? linie(
+          `${ZNAK[x.poziom]} ${x.nazwa}: ${x.fakt}`,
+          x.skutek && `  Skutek: ${x.skutek}`,
+          x.zrob && x.poziom !== 'ok' && `  Zrób: ${x.zrob}`,
+          x.zrodlo && `  Źródło: ${x.zrodlo}`,
+        )
+      : `${ZNAK[x.poziom]} ${x.nazwa}: ${x.fakt}${x.poziom === 'stop' && x.skutek ? `. ${x.skutek}` : ''}`;
+  return linie(
+    ...wazne.map(jeden),
+    pelny
+      ? dobre.map(jeden).join('\n')
+      : dobre.length > 0 && `Czysto: ${dobre.map((x) => x.nazwa.toLowerCase()).join(', ')}`,
+    nieznane.length > 0 &&
+      (pelny
+        ? nieznane.map(jeden).join('\n')
+        : `Brak danych: ${nieznane.map((x) => x.nazwa.toLowerCase()).join(', ')}`),
+  );
+}
+export const nieSprawdzone = () => `Tego narzędzie nie sprawdza: ${POZA_ZASIEGIEM.join('; ')}.`;
+
+export function opisWariantu(w: Wariant): string {
+  const p = w.powierzchnie;
+  const b = w.bryly[0];
+  const domy = w.bryly.some((x) => x.lokale);
+  const s = w.stanowiska;
+  const zle = w.kontrole.filter((k) => k.status === 'niespełnione');
+  const uwagi = w.kontrole.filter((k) => k.status === 'uwaga');
+  return linie(
+    `${w.id} ${w.nazwa}: ${domy ? 'powierzchnia użytkowa' : 'PUM'} ${pl(p.pum)} m²${p.uslugi ? ` + usługi ${pl(p.uslugi)} m²` : ''}, ${domy ? `${w.mieszkania} dom.` : `ok. ${w.mieszkania} mieszkań`}; ${w.bryly.length} bud. po ${b?.kondygnacje} kond. (${pl(b?.wysokosc ?? 0, 1)} m)`,
+    `  Powierzchnia całkowita ${pl(p.calkowita)} m² (PUM/PC ${pl(p.pum / p.calkowita, 2)}), zabudowa ${proc(w.udzialZabudowy)}, intensywność ${pl(w.intensywnosc, 2)}, zieleń ${proc(w.zielen)}, parking ${s.podziemne ? `${s.podziemne} w garażu (${w.teren.garaz?.poziomy ?? 1} poz.)` : `${s.naziemne} na terenie`}`,
+    `  Ogranicza: ${w.ogranicza}`,
+    zle.length > 0 && `  NIEZGODNE: ${zle.map((k) => `${k.nazwa}: ${k.opis} (${k.podstawa})`).join('; ')}`,
+    uwagi.length > 0 && `  Uwaga: ${uwagi.map((k) => `${k.nazwa.toLowerCase()}: ${k.opis}`).join('; ')}`,
+  );
+}
+
+export function opisChlonnosci(a: Analiza): string {
+  const c = a.wynik;
+  return linie(
+    `Chłonność, zabudowa ${c.zabudowa}, teren ${pl(c.dzialka.powierzchnia)} m² [analiza ${a.id}]`,
+    `Limity: ${c.parametry.map((p) => `${p.nazwa.toLowerCase()} ${p.tekst}${p.pochodzenie === 'założenie' ? ' [założenie]' : ''}`).join('; ')}${a.zrodloLimitow ? ` (źródło: ${a.zrodloLimitow})` : ''}`,
+    ...c.warianty.map(opisWariantu),
+    c.dzwignie.length > 0 &&
+      `Co dałoby więcej PUM: ${c.dzwignie.map((d) => `${d.zmiana}: +${pl(d.pum)} m²`).join('; ')}`,
+    c.uwagi.length > 0 && `Zastrzeżenia: ${c.uwagi.join(' ')}`,
+    c.warianty.length > 0 && 'Dokładność na tym etapie to ok. ±10%.',
+  );
+}
+
+export function opisTransakcji(t: Transakcja[], rodzaj: string, promien: number, od: string, ile: number): string {
+  if (!t.length)
+    return `Brak transakcji (${rodzaj}) w promieniu ${promien} m od ${od}. Nie każdy powiat zasila rejestr.`;
+  const widoczne = t.slice(0, ile);
+  return linie(
+    `Rejestr Cen Nieruchomości, ${rodzaj}, promień ${promien} m, od ${od}: ${t.length} transakcji${t.length > ile ? `, poniżej ${ile} najnowszych` : ''}`,
+    'data | m² | cena zł | zł/m² | odległość m | opis',
+    ...widoczne.map((x) =>
+      [
+        x.data,
+        pl(x.powierzchnia, 1),
+        pl(x.cena),
+        pl(x.zaMetr),
+        x.odleglosc,
+        [x.rynek && `rynek ${x.rynek}`, x.opis].filter(Boolean).join(', '),
+      ].join(' | '),
+    ),
+    'To surowe ceny z aktów, bez wyceny. Jeśli szacujesz wartość, zaznacz, że to Twój szacunek, i podaj, na których transakcjach go opierasz.',
+  );
+}

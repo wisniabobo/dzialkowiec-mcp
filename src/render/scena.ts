@@ -1,0 +1,151 @@
+import type { Analiza } from '../analiza.js';
+import type { Wariant } from '../engine/typy.js';
+import type { Obszar, Pierscien, Punkt } from '../geo/geometria.js';
+import { ZASTRZEZENIE } from '../tools/tekst.js';
+
+/**
+ * Scena dla widoku 3D: same współrzędne i liczby, bez logiki. Trafia do widżetu w `_meta`,
+ * więc nie zajmuje miejsca w kontekście modelu.
+ */
+export type XY = [number, number];
+export type Linia = XY[];
+
+export interface ScenaWariantu {
+  id: string;
+  nazwa: string;
+  domy: boolean;
+  pum: number;
+  uslugi: number;
+  mieszkania: number;
+  kondygnacje: number;
+  wysokosc: number;
+  calkowita: number;
+  zabudowa: number;
+  zielen: number;
+  intensywnosc: number;
+  miejsca: { wymagane: number; naziemne: number; podziemne: number; poziomy: number };
+  ogranicza: string;
+  kontrole: { nazwa: string; status: 's' | 'u' | 'n'; opis: string; podstawa: string }[];
+  bryly: { r: Linia; n: number; h: number }[];
+  stanowiska: Linia[];
+  jezdnie: Linia[];
+  chodniki: Linia[];
+  plac?: Linia;
+  rekreacja?: Linia;
+  odpady?: Linia;
+  garaz?: Linia[];
+  rampa?: Linia;
+  drzewa: XY[];
+  slonce: [number, number, number][];
+}
+
+export interface Scena {
+  wersja: 1;
+  analiza: string;
+  tytul: string;
+  miejsce: string;
+  powierzchnia: number;
+  /** Położenie geograficzne [°], z niego widok liczy słońce i godzinę zegarową. */
+  szerokosc: number;
+  dlugosc: number;
+  zbieznosc: number;
+  godzinySlonca: number;
+  obrys: Linia[];
+  boki: { id: string; m: number; p: XY; n: XY; droga: boolean }[];
+  obszar: Linia[];
+  sasiedzi: { r: Linia; h: number }[];
+  drogi: { l: Linia; n: string }[];
+  parametry: { nazwa: string; tekst: string; zrodlo: string }[];
+  dzwignie: { zmiana: string; pum: number }[];
+  uwagi: string[];
+  warianty: ScenaWariantu[];
+  zastrzezenie: string;
+}
+
+const z = (v: number) => Math.round(v * 100) / 100;
+const xy = (p: Punkt): XY => [z(p.x), z(p.y)];
+const pierscien = (r: Pierscien): Linia => r.map(xy);
+const obszar = (o: Obszar): Linia[] => o.map(pierscien);
+
+function wariant(w: Wariant, domy: boolean): ScenaWariantu {
+  const p = w.powierzchnie;
+  return {
+    id: w.id,
+    nazwa: w.nazwa,
+    domy,
+    pum: Math.round(p.pum),
+    uslugi: Math.round(p.uslugi),
+    mieszkania: w.mieszkania,
+    kondygnacje: w.bryly[0]?.kondygnacje ?? 0,
+    wysokosc: z(w.bryly[0]?.wysokosc ?? 0),
+    calkowita: Math.round(p.calkowita),
+    zabudowa: z(w.udzialZabudowy * 100),
+    zielen: z(w.zielen * 100),
+    intensywnosc: z(w.intensywnosc),
+    miejsca: {
+      wymagane: w.stanowiska.wymagane,
+      naziemne: w.stanowiska.naziemne,
+      podziemne: w.stanowiska.podziemne,
+      poziomy: w.teren.garaz?.poziomy ?? 0,
+    },
+    ogranicza: w.ogranicza,
+    kontrole: w.kontrole.map((k) => ({
+      nazwa: k.nazwa,
+      status: k.status === 'spełnione' ? 's' : k.status === 'uwaga' ? 'u' : 'n',
+      opis: k.opis,
+      podstawa: k.podstawa,
+    })),
+    bryly: w.bryly.map((b) => ({ r: pierscien(b.rzut), n: b.kondygnacje, h: z(b.wysokosc) })),
+    stanowiska: w.teren.parkingi.flatMap((g) => g.stanowiska.map(pierscien)),
+    jezdnie: [...w.teren.parkingi.map((g) => pierscien(g.manewrowa)), ...obszar(w.teren.dojazdy)],
+    chodniki: obszar(w.teren.dojscia),
+    plac: w.teren.placZabaw && pierscien(w.teren.placZabaw),
+    rekreacja: w.teren.rekreacja && pierscien(w.teren.rekreacja),
+    odpady: w.teren.odpady && pierscien(w.teren.odpady),
+    garaz: w.teren.garaz && obszar(w.teren.garaz.obrys),
+    rampa: w.teren.garaz?.wjazd && pierscien(w.teren.garaz.wjazd),
+    drzewa: w.teren.drzewa.map(xy),
+    slonce: (w.slonce?.punkty ?? []).map((q) => [z(q.x), z(q.y), z(q.godziny)]),
+  };
+}
+
+export function zbudujScene(a: Analiza): Scena {
+  const { teren: t, wynik: c } = a;
+  const e = t.ewid[0];
+  return {
+    wersja: 1,
+    analiza: a.id,
+    tytul: t.ewid.map((x) => x.id).join(' + '),
+    miejsce: e ? `${e.gmina}, obręb ${e.obreb}` : '',
+    powierzchnia: Math.round(c.dzialka.powierzchnia),
+    szerokosc: t.szerokosc,
+    dlugosc: t.dlugosc,
+    zbieznosc: (((t.dlugosc - 19) * Math.PI) / 180) * Math.sin((t.szerokosc * Math.PI) / 180),
+    godzinySlonca: c.warianty[0]?.slonce?.wymaganeGodziny ?? 3,
+    obrys: obszar(c.dzialka.obrys),
+    boki: c.dzialka.boki
+      .filter((b) => b.dlugosc >= 5)
+      .map((b) => {
+        const p = b.punkty[0] as Punkt;
+        const k = b.punkty.at(-1) as Punkt;
+        const L = Math.hypot(k.x - p.x, k.y - p.y) || 1;
+        const s = b.punkty[Math.floor(b.punkty.length / 2)] as Punkt;
+        const srodek = b.punkty.length === 2 ? { x: (p.x + k.x) / 2, y: (p.y + k.y) / 2 } : s;
+        return {
+          id: b.id,
+          m: z(b.dlugosc),
+          p: xy(srodek),
+          n: [z((k.y - p.y) / L), z(-(k.x - p.x) / L)] as XY,
+          droga: b.sasiedztwo === 'droga',
+        };
+      }),
+    obszar: obszar(c.obszarZabudowy),
+    sasiedzi: (t.osm?.budynki ?? []).flatMap((b) => b.rzut.map((r) => ({ r: pierscien(r), h: z(b.wysokosc) }))),
+    drogi: (t.osm?.drogi ?? []).map((d) => ({ l: d.linia.map(xy), n: d.nazwa })),
+    parametry: c.parametry.map((p) => ({ nazwa: p.nazwa, tekst: p.tekst, zrodlo: p.pochodzenie })),
+    dzwignie: c.dzwignie,
+    uwagi: c.uwagi,
+    warianty: c.warianty.map((w) => wariant(w, c.zabudowa !== 'wielorodzinna')),
+    zastrzezenie: ZASTRZEZENIE,
+  };
+}
