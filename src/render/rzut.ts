@@ -63,6 +63,8 @@ export interface OpcjeRzutu {
   budynki?: BudynekSasiada[];
   drogi?: OsDrogi[];
   legenda?: boolean;
+  /** Litery i długości boków; na małych rysunkach są nieczytelne. */
+  podpisy?: boolean;
 }
 
 export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
@@ -192,7 +194,7 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
     `<path d="${sciezka(d.obrys)}" fill="none" stroke="${BARWY.tusz}" stroke-width="2.4" stroke-dasharray="15 4 3 4"/>`,
   );
   for (const k of d.boki) {
-    if (k.dlugosc * s < 26) continue;
+    if (o.podpisy === false || k.dlugosc * s < 26) continue;
     const a = k.punkty[0] as Punkt;
     const e = k.punkty[k.punkty.length - 1] as Punkt;
     const L = odleglosc(a, e) || 1;

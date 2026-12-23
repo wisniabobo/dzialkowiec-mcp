@@ -65,7 +65,8 @@
     "mcpb": "node scripts/build.mjs && node scripts/mcpb.mjs",
     "check": "npm run typecheck && npm run lint && npm test",
     "prepare": "node scripts/build.mjs",
-    "porownanie": "esbuild nauka/5-porownanie.ts --bundle --platform=node --format=esm --outfile=node_modules/.cache/porownanie.mjs --banner:js=\"import {createRequire} from 'node:module';const require=createRequire(import.meta.url);\" && node node_modules/.cache/porownanie.mjs"
+    "porownanie": "node scripts/ts.mjs nauka/5-porownanie.ts",
+    "przyklad": "node scripts/ts.mjs nauka/6-przyklad.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.12",

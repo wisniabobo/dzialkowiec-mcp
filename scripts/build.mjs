@@ -4,6 +4,7 @@ import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build, context } from 'esbuild';
+import { daneZnakow } from './wtyczki.mjs';
 
 const katalog = join(dirname(fileURLToPath(import.meta.url)), '..');
 const dist = join(katalog, 'dist');
@@ -77,19 +78,6 @@ const widok = {
     });
   },
 };
-
-/**
- * Dane o znakach Unicode biblioteka czyta w Node z osobnego pliku obok siebie, którego w paczce nie ma.
- * Wersja przeglądarkowa ma je wpisane w kod.
- */
-const daneZnakow = {
-  name: 'dane-znakow',
-  setup(b) {
-    b.onResolve({ filter: /^#binary-trie$/ }, (a) => ({ path: join(a.resolveDir, PLIK_ZNAKOW) }));
-  },
-};
-const PLIK_ZNAKOW = JSON.parse(await readFile(join(katalog, 'node_modules/unicode-properties/package.json'), 'utf8'))
-  .imports['#binary-trie'].default;
 
 const { version: wersja } = JSON.parse(await readFile(join(katalog, 'package.json'), 'utf8'));
 const wspolne = {

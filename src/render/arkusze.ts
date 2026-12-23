@@ -25,9 +25,14 @@ export const BURSZTYN = '#8f5600';
 export const pl = (v: number, m = 0) =>
   v.toLocaleString('pl-PL', { maximumFractionDigits: m, useGrouping: 'always' }).replace(/\s/g, '\u00a0');
 export const proc = (v: number, m = 0) => `${pl(v * 100, m)}%`;
-/** Krótkie słowa („z”, „na”) nie mogą zostać na końcu wiersza. */
+/** Krótkie słowa („z”, „na”) nie mogą zostać na końcu wiersza, a jednostka nie może oderwać się od liczby. */
 export const bezWiszacych = (t: string) =>
-  t.replace(/(^|[\s(„])([aiouwzAIOUWZ]|na|do|od|we|ze|po|nr|§|m²|ok\.|art\.|poz\.|ust\.|pkt) /g, '$1$2\u00a0');
+  t
+    .replace(
+      /(^|[\s(„])([aiouwzAIOUWZ]|na|do|od|we|ze|po|nr|§|m²|ok\.|art\.|poz\.|ust\.|pkt|wys\.|int\.) /g,
+      '$1$2\u00a0',
+    )
+    .replace(/(\d) (m²|m|km|ha|cm|zł|kond\.|r\.|kondygnacj\w*|miejsc\w*)(?=[\s.,;)]|$)/g, '$1\u00a0$2');
 
 type Kroj = 'zwykly' | 'sredni' | 'polgruby' | 'waski';
 export interface OpcjeTekstu {

@@ -161,7 +161,7 @@ function napis(doc: Pdf, t: string, a: Record<string, string>, kroje: KrojeRysun
   const r = Number(a['font-size'] ?? 12);
   doc.font(Number(a['font-weight'] ?? 400) >= 500 ? kroje.polgruby : kroje.zwykly).fontSize(r);
   const szer = doc.widthOfString(t);
-  const x = Number(a.x ?? 0) - (a['text-anchor'] === 'middle' ? szer / 2 : 0);
+  const x = Number(a.x ?? 0) - szer * ({ middle: 0.5, end: 1 }[a['text-anchor'] ?? ''] ?? 0);
   // „central” w SVG to środek wersalików, a pdfkit chce górnej krawędzi wiersza.
   const y = Number(a.y ?? 0) - (a['dominant-baseline'] === 'central' ? r * 0.62 : r * 0.96);
   const wiersz = { lineBreak: false } as const;

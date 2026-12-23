@@ -70,5 +70,5 @@ for (const b of proba) {
     ),
   });
 }
-writeFileSync(join(KATALOG, `${czesc}-${czesci}.json`), JSON.stringify(wyniki));
+writeFileSync(join(KATALOG, `${czesc}-${czesci}.json`), JSON.stringify({ blokow: proba.length, odpadly, wyniki }));
 console.log(`KONIEC część ${CZESC}: ${wyniki.length} działek; odpadły: ${JSON.stringify(odpadly)}`);

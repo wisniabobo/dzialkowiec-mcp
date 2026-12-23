@@ -7,7 +7,7 @@ import { BladZrodla, sprobuj } from './data/http.js';
 import { rysunekPlanu, uchwalyPlanu } from './data/plany.js';
 import { pobierzPubliczny } from './data/publiczny.js';
 import { pobierzTransakcje, type Transakcja } from './data/transakcje.js';
-import { type Uchwala, wczytajUchwale, wyciagZUchwaly } from './data/uchwala.js';
+import { znajdzZapisy } from './data/uchwala.js';
 import { KATEGORIE, type Kategoria } from './data/zagrozenia.js';
 import { CYTAT_O_CENIE, cenaGruntuDlaInwestora, przedzialCeny } from './engine/cena.js';
 import type { Ustalenia, Zabudowa } from './engine/typy.js';
@@ -391,28 +391,14 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
       annotations: odczyt,
     },
     bezpiecznie(async (p: { url: string; symbol?: string }) => {
-      let u: Uchwala = await wczytajUchwale(p.url);
-      let w = wyciagZUchwaly(u.tekst, p.symbol);
-      // Strona BIP albo dziennika urzędowego zwykle tylko prowadzi do pliku z uchwałą.
-      if (!w.znaleziono && u.pliki.length) {
-        const pdf = (f: { opis: string; url: string }) =>
-          Number(/\.pdf(\?|$)/i.test(f.url)) - Number(/rysun|mapa|admin/i.test(`${f.opis} ${f.url}`));
-        for (const f of [...u.pliki].sort((x, y) => pdf(y) - pdf(x)).slice(0, 3)) {
-          const r = await sprobuj(wczytajUchwale(f.url));
-          if (!r.ok) continue;
-          const w2 = wyciagZUchwaly(r.dane.tekst, p.symbol);
-          if (!w2.znaleziono && w2.tresc.length <= w.tresc.length) continue;
-          w = w2;
-          u = { ...r.dane, pliki: u.pliki };
-          if (w.znaleziono) break;
-        }
-      }
+      const { u, w, zmiany } = await znajdzZapisy(p.url, p.symbol);
       return tekst(
         `Źródło: ${u.url}${u.strony ? ` (${u.strony} str.)` : ''}`,
         p.symbol &&
           !w.znaleziono &&
           `Nie znaleziono paragrafu dla ${p.symbol}. Symbole w tekście: ${w.symbole.join(', ') || 'brak'}.`,
         w.tresc || 'W tekście nie ma zapisów o parametrach zabudowy.',
+        zmiany.length > 0 && `Plan był zmieniany. Sprawdź też: ${zmiany.map((f) => `${f.opis}: ${f.url}`).join('; ')}`,
         !w.znaleziono &&
           u.pliki.length > 0 &&
           `Pliki na stronie:\n${u.pliki.map((f) => `- ${f.opis}: ${f.url}`).join('\n')}`,

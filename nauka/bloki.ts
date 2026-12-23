@@ -141,9 +141,10 @@ export interface Porownanie {
 
 /**
  * Liczy działkę tak, jakby plan pozwalał dokładnie na to, co na niej stoi: tyle samo powierzchni zabudowy,
- * powierzchni całkowitej i kondygnacji, ta sama linia od ulicy i te same ściany w granicy.
+ * powierzchni całkowitej i kondygnacji, ta sama linia od ulicy i te same ściany w granicy. Z podanymi limitami
+ * z uchwały (`zPlanu`) o stojącym budynku nie wie nic.
  */
-export function policzBlok(b: Blok, t: TerenBloku): Porownanie | { odpada: string } {
+export function policzBlok(b: Blok, t: TerenBloku, zPlanu?: Ustalenia): Porownanie | { odpada: string } {
   if (t.odpada) return { odpada: t.odpada };
   const dzialka = dzialkaZObrysow(t.dzialka);
   const A = dzialka.powierzchnia;
@@ -166,7 +167,7 @@ export function policzBlok(b: Blok, t: TerenBloku): Porownanie | { odpada: strin
     .map((k) => k.id);
   const doUlicy = Math.min(...dzialka.boki.filter((k) => k.sasiedztwo === 'droga').map(doBoku));
   const s = punktWewnetrzny(dzialka.obrys);
-  const ustalenia: Ustalenia = {
+  const ustalenia: Ustalenia = zPlanu ?? {
     intensywnosc: (b.pz * b.n) / A,
     zabudowa: b.pz / A,
     kondygnacje: b.n,

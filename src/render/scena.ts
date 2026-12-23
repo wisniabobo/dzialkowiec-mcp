@@ -1,6 +1,6 @@
 import type { Analiza } from '../analiza.js';
 import { RODZAJE } from '../engine/rodzaje.js';
-import type { Wariant, Zabudowa } from '../engine/typy.js';
+import type { Chlonnosc, Otoczenie, Wariant, Zabudowa } from '../engine/typy.js';
 import type { Obszar, Pierscien, Punkt } from '../geo/geometria.js';
 import { dokladnosc, zastrzezenie } from '../tools/tekst.js';
 
@@ -139,19 +139,27 @@ function wariant(w: Wariant, rodzaj: Zabudowa): ScenaWariantu {
   };
 }
 
-export function zbudujScene(a: Analiza, podpis = zastrzezenie()): Scena {
-  const { teren: t, wynik: c } = a;
-  const e = t.ewid[0];
+/** Skąd jest wynik i co stoi dookoła; reszta sceny pochodzi z samych obliczeń. */
+export interface OpisSceny {
+  analiza: string;
+  tytul: string;
+  miejsce: string;
+  szerokosc: number;
+  dlugosc: number;
+  otoczenie?: Otoczenie;
+}
+
+export function scenaWyniku(c: Chlonnosc, o: OpisSceny, podpis = zastrzezenie()): Scena {
   return {
     wersja: 1,
-    analiza: a.id,
-    tytul: t.nazwa,
-    miejsce: e ? `${e.gmina}, obręb ${e.obreb}` : '',
+    analiza: o.analiza,
+    tytul: o.tytul,
+    miejsce: o.miejsce,
     powierzchnia: Math.round(c.dzialka.powierzchnia),
     poczatek: [c.dzialka.poczatek.x, c.dzialka.poczatek.y],
-    szerokosc: t.szerokosc,
-    dlugosc: t.dlugosc,
-    zbieznosc: (((t.dlugosc - 19) * Math.PI) / 180) * Math.sin((t.szerokosc * Math.PI) / 180),
+    szerokosc: o.szerokosc,
+    dlugosc: o.dlugosc,
+    zbieznosc: (((o.dlugosc - 19) * Math.PI) / 180) * Math.sin((o.szerokosc * Math.PI) / 180),
     godzinySlonca: c.warianty[0]?.slonce?.wymaganeGodziny ?? 3,
     obrys: obszar(c.dzialka.obrys),
     boki: c.dzialka.boki
@@ -171,8 +179,8 @@ export function zbudujScene(a: Analiza, podpis = zastrzezenie()): Scena {
         };
       }),
     obszar: obszar(c.obszarZabudowy),
-    sasiedzi: (t.osm?.budynki ?? []).flatMap((b) => b.rzut.map((r) => ({ r: pierscien(r), h: z(b.wysokosc) }))),
-    drogi: (t.osm?.drogi ?? []).map((d) => ({ l: d.linia.map(xy), n: d.nazwa })),
+    sasiedzi: (o.otoczenie?.budynki ?? []).flatMap((b) => b.rzut.map((r) => ({ r: pierscien(r), h: z(b.wysokosc) }))),
+    drogi: (o.otoczenie?.drogi ?? []).map((d) => ({ l: d.linia.map(xy), n: d.nazwa })),
     parametry: c.parametry.map((p) => ({ nazwa: p.nazwa, tekst: p.tekst, zrodlo: p.pochodzenie })),
     dzwignie: c.dzwignie,
     uwagi: c.uwagi,
@@ -180,4 +188,21 @@ export function zbudujScene(a: Analiza, podpis = zastrzezenie()): Scena {
     zastrzezenie: podpis,
     dokladnosc: dokladnosc(c.zabudowa),
   };
+}
+
+export function zbudujScene(a: Analiza, podpis = zastrzezenie()): Scena {
+  const { teren: t, wynik } = a;
+  const e = t.ewid[0];
+  return scenaWyniku(
+    wynik,
+    {
+      analiza: a.id,
+      tytul: t.nazwa,
+      miejsce: e ? `${e.gmina}, obręb ${e.obreb}` : '',
+      szerokosc: t.szerokosc,
+      dlugosc: t.dlugosc,
+      otoczenie: t.osm ?? undefined,
+    },
+    podpis,
+  );
 }

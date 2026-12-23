@@ -82,6 +82,8 @@ export async function pobierzPubliczny(
       adres = await sprawdzAdres(new URL(dokad, adres).href, zrodlo);
       continue;
     }
+    if (r.status === 429)
+      throw new BladZrodla(zrodlo, 'serwer urzędu ogranicza liczbę zapytań. Spróbuj za kilka minut', 429);
     if (!r.ok) throw new BladZrodla(zrodlo, `serwer odpowiedział kodem ${r.status}`, r.status);
     const czesci: Uint8Array[] = [];
     let razem = 0;
