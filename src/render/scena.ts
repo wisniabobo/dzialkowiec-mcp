@@ -31,8 +31,11 @@ export interface ScenaWariantu {
   ogranicza: string;
   chwyty: { co: string; podstawa: string; haczyk: string }[];
   kontrole: { nazwa: string; status: 's' | 'u' | 'n'; opis: string; podstawa: string }[];
-  /** Budynki: rzut, liczba kondygnacji, wysokość, poziom parteru, wysokość kondygnacji, cofnięta góra, zielony dach, plac przy dokach. */
-  bryly: { r: Linia; n: number; h: number; c: number; k: number; g?: Linia; z?: 1; p?: Linia }[];
+  /**
+   * Budynki: rzut, liczba kondygnacji, wysokość, poziom parteru, wysokość kondygnacji, cofnięta góra, zielony dach,
+   * plac przy dokach, numery ścian bez okien.
+   */
+  bryly: { r: Linia; n: number; h: number; c: number; k: number; g?: Linia; z?: 1; p?: Linia; s?: number[] }[];
   stanowiska: Linia[];
   jezdnie: Linia[];
   chodniki: Linia[];
@@ -117,6 +120,7 @@ function wariant(w: Wariant, rodzaj: Zabudowa): ScenaWariantu {
       ...(b.cofnieta ? { g: pierscien(b.cofnieta) } : {}),
       ...(b.zielonyDach ? { z: 1 as const } : {}),
       ...(b.plac ? { p: pierscien(b.plac) } : {}),
+      ...(b.slepe ? { s: [...b.slepe] } : {}),
     })),
     stanowiska: w.teren.parkingi.flatMap((g) => g.stanowiska.map(pierscien)),
     jezdnie: [

@@ -349,11 +349,7 @@ function generujUklady(z: ZapytanieChlonnosci, n: number, wysokosc: number, maks
   const pelny = obszarZabudowy(z.dzialka, warunki, z.otoczenie);
   const minimum = u.wGranicy?.length ? MIN_PLOMBA : RODZAJE.wielorodzinna.minDlugosc;
   if (pole(pelny) < (u.wGranicy?.length ? 25 : 60)) return [];
-  // Szczyty bez okien: w wariancie maksymalnym metr bliżej, a gdy plan pozwala stanąć w granicy, aż do niej.
-  const wGranicy = !!u.wGranicy?.length;
-  const slepySzczyt =
-    maks || wGranicy ? obszarZabudowy(z.dzialka, { ...warunki, slepa: true }, z.otoczenie) : undefined;
-  const wysuniecie = wGranicy ? WT.odlegloscOdGranicy({ ...warunki, okna: true }) : 1;
+
   const srodm = u.srodmiejska ? 0.5 : 1;
   const wymagana = Math.min(WT.PRZESLANIANIE.maksOdleglosc, wysokosc - OKNO_PARTERU) * srodm;
   // Wariant ostrożny zachowuje § 12 w obie strony: my nie zasłaniamy okien sąsiada, a jego budynek nie zasłania naszych.
@@ -362,7 +358,8 @@ function generujUklady(z: ZapytanieChlonnosci, n: number, wysokosc: number, maks
     const m = Math.max(dlaNas, s.mieszkalny ? wymagana : 0);
     return m > WT.POZAR.miedzyBudynkami ? odsun(s.rzut, m, false) : [];
   });
-  const ostrozny = strefySasiadow.length ? roznica(pelny, suma(strefySasiadow)) : pelny;
+  const swiatloSasiadow = suma(strefySasiadow);
+  const ostrozny = strefySasiadow.length ? roznica(pelny, swiatloSasiadow) : pelny;
   const obszary = strefySasiadow.length && pole(ostrozny) > 60 ? [ostrozny, pelny] : [pelny];
 
   const minOdstep = Math.max(WT.POZAR.miedzyBudynkami, wymagana);
@@ -371,6 +368,12 @@ function generujUklady(z: ZapytanieChlonnosci, n: number, wysokosc: number, maks
   const rodzaj = RODZAJE[z.zabudowa];
   const naPlac = rodzaj.plac ? odsun(z.dzialka.obrys, -1.5) : [];
   const katy = kierunki(z.dzialka.obrys, 3).flatMap((k) => [k, k + Math.PI / 2]);
+  // Szczyty bez okien: w wariancie maksymalnym metr bliżej granicy, a gdy plan pozwala w niej stanąć, aż do niej.
+  const slepeSzczyty =
+    maks || u.wGranicy?.length
+      ? katy.map((os) => obszarZabudowy(z.dzialka, { ...warunki, slepa: { os } }, z.otoczenie))
+      : undefined;
+
   const wynik: Uklad[] = [];
   interface Typ {
     glebokosc: number;
@@ -437,12 +440,13 @@ function generujUklady(z: ZapytanieChlonnosci, n: number, wysokosc: number, maks
   };
   for (const [i, obszar] of obszary.entries()) {
     const ostrozny = strefySasiadow.length > 0 && i === 0 && obszary.length === 2;
+    const strefy = slepeSzczyty?.map((o) => (ostrozny ? roznica(o, swiatloSasiadow) : o));
     for (const t of typy) {
-      for (const kat of katy) {
+      for (const [nr, kat] of katy.entries()) {
         const krok = Math.max(1.5, (t.glebokosc + t.odstep) / 10);
         const kandydaci: { s: Skrzydlo[]; p: number }[] = [];
         for (let przesuniecie = 0.01; przesuniecie < t.glebokosc + t.odstep; przesuniecie += krok) {
-          const s = paski(obszar, {
+          const s = paski(strefy?.[nr] ?? obszar, {
             kat,
             glebokosc: t.glebokosc,
             odstep: t.odstep,
@@ -452,8 +456,7 @@ function generujUklady(z: ZapytanieChlonnosci, n: number, wysokosc: number, maks
             modul: t.modul,
             przesuniecie,
             kotwica: 0,
-            slepySzczyt,
-            wysuniecie,
+
             plac: t.plac,
           });
           if (s.length) kandydaci.push({ s, p: s.reduce((a, q) => a + q.dlugosc * q.glebokosc, 0) });
@@ -467,7 +470,7 @@ function generujUklady(z: ZapytanieChlonnosci, n: number, wysokosc: number, maks
         for (const k of new Set(wybrane)) dodaj(k.s, ostrozny);
       }
       if (wielorodzinny && t.glebokosc < 20 && t.odstep === minOdstep)
-        wynik.push(...ukladyObrzezne(obszar, t.glebokosc, 18, t.odstep).map((skrzydla) => ({ skrzydla, ostrozny })));
+        wynik.push(...ukladyObrzezne(obszar, t.glebokosc, t.odstep).map((skrzydla) => ({ skrzydla, ostrozny })));
     }
   }
   return wynik;
@@ -541,7 +544,7 @@ interface Dopracowany extends Wariant {
 }
 
 /** Budynki jako bryły: wysokość, cofnięte ostatnie piętro i plac przy dokach. */
-function brylyStanu(stan: Stan, pr: Program): Bryla[] {
+function brylyStanu(stan: Stan, pr: Program, z: ZapytanieChlonnosci): Bryla[] {
   const h = wysokoscBudynku(stan.kondygnacje, pr);
   const glebokosc = stan.skrzydla[0]?.glebokosc ?? 12;
   const { cokol } = naddatek(pr.maks);
@@ -555,9 +558,31 @@ function brylyStanu(stan: Stan, pr: Program): Bryla[] {
     cokol,
     wysokoscKondygnacji: pr.wysokoscKondygnacji,
     cofnieta: zGora ? cofnij(r) : undefined,
+    // Prostokąt powstaje zawsze od dłuższej ściany, więc szczyty mają numery 1 i 3.
+    ...(stan.skrzydla.length === stan.rzuty.length && r[0]?.length === 4 ? { szczyty: [1, 3] } : {}),
   }));
   for (const [i, q] of stan.skrzydla.entries()) if (q.plac && bryly[i]) bryly[i].plac = rzutPlacu(q);
+  for (const b of bryly) {
+    const slepe = slepeSciany(b, z);
+    if (slepe.length) b.slepe = slepe;
+  }
   return bryly;
+}
+
+/** Ściany zwrócone do sąsiada i stojące bliżej granicy, niż wolno ścianie z oknami. */
+function slepeSciany(b: Bryla, z: ZapytanieChlonnosci): number[] {
+  const zOknami = WT.odlegloscOdGranicy({
+    kondygnacje: b.kondygnacje,
+    wielorodzinny: z.zabudowa === 'wielorodzinna',
+    okna: true,
+  });
+  const boki = z.dzialka.boki.filter((k) => k.sasiedztwo !== 'droga');
+  return b.rzut.flatMap((p, i) => {
+    const q = b.rzut[(i + 1) % b.rzut.length] as Punkt;
+    return boki.some((k) => zwrocona(p, q, k.punkty) && odlegloscDoLinii([[p, q, q]], k.punkty) < zOknami - 0.05)
+      ? [i]
+      : [];
+  });
 }
 
 /**
@@ -571,7 +596,8 @@ function dopracuj(k: Kandydat, x: Kontekst, nazwa: string, dokladnie = false, be
   const A = l.powierzchniaDzialki;
 
   const narysuj = (stan: Stan) => {
-    const bryly = brylyStanu(stan, pr);
+    const bryly = brylyStanu(stan, pr, z);
+
     const teren = zaplanujTeren({
       dzialka: z.dzialka,
       zabudowa: pr.zabudowa,
@@ -798,7 +824,7 @@ function kontrole(w: Wariant, x: Kontekst, braki: string[], s: ReturnType<typeof
       for (const [i, p] of q.rzut.entries()) {
         const k = q.rzut[(i + 1) % q.rzut.length] as Punkt;
         // Mniejsza odległość należy się tylko szczytom bez okien i ścianom, które nie są zwrócone w stronę tego boku.
-        const ma = bez < zOknami && (szczyt(q, p, k) || !zwrocona(p, k, b.punkty)) ? bez : zOknami;
+        const ma = bez < zOknami && (szczyt(q, i) || !zwrocona(p, k, b.punkty)) ? bez : zOknami;
         const jest = odlegloscDoLinii([[p, k, k]], b.punkty);
         if (jest - ma < najgorszy.zapas) najgorszy = { zapas: jest - ma, bok: b.id, jest, ma };
       }
@@ -911,19 +937,24 @@ function kontrole(w: Wariant, x: Kontekst, braki: string[], s: ReturnType<typeof
   return k;
 }
 
-/** Krótszy bok prostokątnego budynku: w wariancie maksymalnym ściana bez okien. */
-const szczyt = (b: Bryla, p: Punkt, k: Punkt): boolean =>
-  b.rzut.length === 4 && odleglosc(p, k) <= b.glebokosc + 0.1 && pole([b.rzut]) / b.glebokosc > b.glebokosc + 1;
+/** Ściana szczytowa: tylko ona może być bez okien i stanąć bliżej granicy. */
+function szczyt(b: Bryla, i: number): boolean {
+  if (b.szczyty) return b.szczyty.includes(i);
+  const [p, k] = [b.rzut[i], b.rzut[(i + 1) % b.rzut.length]] as [Punkt, Punkt];
+  return b.rzut.length === 4 && odleglosc(p, k) <= b.glebokosc + 0.1 && pole([b.rzut]) / b.glebokosc > b.glebokosc + 1;
+}
 
-/** Czy ściana p–k patrzy w stronę boku działki (kąt między nimi poniżej 45°). */
+/**
+ * Czy ściana p–k patrzy w stronę boku działki (kąt między nimi poniżej 45°). Obrysy biegną przeciwnie do ruchu
+ * wskazówek zegara, więc ściana i granica, na którą ta ściana patrzy, mają ten sam zwrot.
+ */
 function zwrocona(p: Punkt, k: Punkt, linia: Punkt[]): boolean {
   const L = odleglosc(p, k) || 1;
   for (let i = 1; i < linia.length; i++) {
     const a = linia[i - 1] as Punkt;
     const b = linia[i] as Punkt;
     const M = odleglosc(a, b);
-    if (M > 0.5 && Math.abs((k.x - p.x) * (b.x - a.x) + (k.y - p.y) * (b.y - a.y)) / (L * M) > Math.SQRT1_2)
-      return true;
+    if (M > 0.5 && ((k.x - p.x) * (b.x - a.x) + (k.y - p.y) * (b.y - a.y)) / (L * M) > Math.SQRT1_2) return true;
   }
   return false;
 }
@@ -1193,7 +1224,7 @@ function wariantMaksymalny(x: Kontekst, wybor: Zalozenia['parkowanie'], zwykly?:
       for (const k of roznorodne(poPum, l.powierzchniaDzialki > 20_000 ? 6 : 14)) {
         if (naj && k.stan.powierzchnie.pum <= naj.powierzchnie.pum) break;
         // Układ, który zabiera światło sobie albo sąsiadom, odpada, zanim zaczniemy rysować parkingi i place.
-        const bryly = brylyStanu(k.stan, y.program);
+        const bryly = brylyStanu(k.stan, y.program, z);
         const slonce = zbadajSlonce(bryly, z.otoczenie.budynki, y.slonce, !!u.srodmiejska);
         if (kontroleSlonca(z, bryly, slonce).some((c) => c.status === 'niespełnione')) continue;
         const w = dopracuj(k, y, 'Maksymalne upakowanie', true);

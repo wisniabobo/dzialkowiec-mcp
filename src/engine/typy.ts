@@ -85,6 +85,10 @@ export interface Bryla {
   glebokosc: number;
   /** Liczba segmentów lub domów (poza zabudową wielorodzinną). */
   lokale?: number;
+  /** Numery ścian szczytowych; ściana nr i biegnie od i-tego wierzchołka rzutu do następnego. */
+  szczyty?: readonly number[];
+  /** Numery ścian bez okien, bo stoją za blisko granicy. */
+  slepe?: readonly number[];
   /** Poziom parteru nad terenem i wysokość jednej kondygnacji od podłogi do podłogi [m]. */
   cokol: number;
   wysokoscKondygnacji: number;

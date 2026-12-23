@@ -164,14 +164,14 @@ export interface PunktElewacji extends Punkt {
 }
 
 /** Punkty co ok. 4 m na elewacjach dłuższych niż 4 m (krótsze odcinki to załamania i wnęki). */
-export function punktyElewacji(rzut: Obszar, co = 4): PunktElewacji[] {
+export function punktyElewacji(rzut: Obszar, bezOkien: readonly number[] = [], co = 4): PunktElewacji[] {
   const wynik: PunktElewacji[] = [];
   for (const r of rzut)
     for (let i = 0; i < r.length; i++) {
       const a = r[i] as Punkt;
       const b = r[(i + 1) % r.length] as Punkt;
       const L = odleglosc(a, b);
-      if (L < 4) continue;
+      if (L < 4 || bezOkien.includes(i)) continue;
       const normalna = { x: (b.y - a.y) / L, y: -(b.x - a.x) / L };
       const n = Math.max(1, Math.round(L / co));
       for (let k = 0; k < n; k++) {
@@ -212,7 +212,7 @@ export function zbadajSlonce(
   let bezSlonca = 0;
   for (const b of bryly) {
     let najlepiej = 0;
-    for (const p of punktyElewacji([b.rzut])) {
+    for (const p of punktyElewacji([b.rzut], b.slepe)) {
       const s = strony.get(p.strona) ?? { slaba: 0, cala: 0 };
       // Im wyżej, tym więcej słońca, więc patrzymy na parter, środek i ostatnie piętro.
       const poziomy = [...new Set([0, Math.floor((b.kondygnacje - 1) / 2), b.kondygnacje - 1])];

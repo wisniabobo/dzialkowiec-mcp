@@ -389,7 +389,7 @@ export function modelWariantu(s: Scena, w: ScenaWariantu, k: Paleta): ModelWaria
       cz.r.forEach((p, i) => {
         const e = cz.r[(i + 1) % cz.r.length] as XY;
         const L = Math.hypot(e[0] - p[0], e[1] - p[1]);
-        if (L < 4) return;
+        if (L < 4 || (cz.r === b.r && b.s?.includes(i))) return;
         const kat = Math.atan2(e[1] - p[1], e[0] - p[0]);
         const n: XY = [(e[1] - p[1]) / L, -(e[0] - p[0]) / L];
         const osi = styl.szer ? Math.max(1, Math.floor((L - 1) / styl.os)) : 0;

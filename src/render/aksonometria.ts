@@ -132,18 +132,18 @@ export function aksonometria(s: Scena, numer = 0, o: OpcjeAksonometrii = {}): st
   /** Ściany widoczne z tej strony; ton zależy od kąta padania słońca. */
   const sciany = (r: Linia, z0: number, z1: number, jasna: string, linia: string, detal?: Detal): string =>
     r
-      .map((p, i) => ({ p, q: r[(i + 1) % r.length] as XY }))
+      .map((p, i) => ({ p, q: r[(i + 1) % r.length] as XY, i }))
       .filter(({ p, q }) => v([q[1] - p[1], -(q[0] - p[0])]) < -1e-6)
       .sort((a, b) => v(b.p) + v(b.q) - v(a.p) - v(a.q))
-      .map(({ p, q }) => {
+      .map(({ p, q, i }) => {
         const L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
         const nn = { x: (q[1] - p[1]) / L, y: -(q[0] - p[0]) / L };
         const swiatlo = Math.max(0, nn.x * slonce.x + nn.y * slonce.y);
         const sciana = `M${[P(p, z0), P(q, z0), P(q, z1), P(p, z1)].map((t) => t.map(f).join(' ')).join('L')}Z`;
-        return `<path d="${sciana}" fill="${sciemnij(jasna, 0.13 * (1 - swiatlo))}" stroke="${linia}" stroke-width="${gr(1)}" stroke-linejoin="round"/>${detal ? detal(p, q, L, nn) : ''}`;
+        return `<path d="${sciana}" fill="${sciemnij(jasna, 0.13 * (1 - swiatlo))}" stroke="${linia}" stroke-width="${gr(1)}" stroke-linejoin="round"/>${detal ? detal(p, q, L, nn, i) : ''}`;
       })
       .join('');
-  type Detal = (p: XY, q: XY, L: number, nn: Punkt) => string;
+  type Detal = (p: XY, q: XY, L: number, nn: Punkt, sciana: number) => string;
 
   /** Czy narysowany sąsiad nachodzi na działkę: jego górna krawędź wchodzi w jej obrys na rysunku. */
   const naRysunku = s.obrys.map((r) => r.map((p) => P(p)).map(([x, y]) => ({ x, y })));
@@ -170,8 +170,10 @@ export function aksonometria(s: Scena, numer = 0, o: OpcjeAksonometrii = {}): st
   for (const b of w?.bryly ?? []) {
     const dach = b.g ? b.c + (b.n - 1) * b.k : b.h;
     const okna =
-      (od: number, doo: number, balkony: boolean): Detal =>
-      (p, q, L, nn) => {
+      (od: number, doo: number, balkony: boolean, slepe: number[] = []): Detal =>
+      (p, q, L, nn, sciana) => {
+        if (slepe.includes(sciana)) return '';
+
         if (L < 4 || !styl.szer) return bramy(b, p, q, L);
         const osi = Math.max(1, Math.floor((L - 1) / styl.os));
         const okno: string[] = [];
@@ -201,7 +203,7 @@ export function aksonometria(s: Scena, numer = 0, o: OpcjeAksonometrii = {}): st
     obiekty.push({
       rzut: b.r,
       rysuj: () => {
-        const t: string[] = [sciany(b.r, 0, dach, '#ffffff', BARWY_BRYL.tusz, okna(0, b.g ? b.n - 1 : b.n, true))];
+        const t: string[] = [sciany(b.r, 0, dach, '#ffffff', BARWY_BRYL.tusz, okna(0, b.g ? b.n - 1 : b.n, true, b.s))];
         const pokrycie = b.z ? '#cfe3bf' : '#f4f6f7';
         t.push(
           `<path d="${d(b.r, dach)}" fill="${b.g ? '#eceff1' : pokrycie}" stroke="${BARWY_BRYL.tusz}" stroke-width="${gr(1.2)}"/>`,

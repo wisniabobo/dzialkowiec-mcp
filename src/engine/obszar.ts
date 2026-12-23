@@ -9,8 +9,11 @@ export interface WarunkiObszaru {
   liniaZabudowy?: number;
   /** Boki, przy których plan dopuszcza ścianę bez okien w samej granicy. */
   wGranicy?: string[];
-  /** Ściana bez okien może stać metr bliżej granicy (§ 11 ust. 1 i 2). */
-  slepa?: boolean;
+  /**
+   * Ściana bez okien może stać metr bliżej granicy (§ 11 ust. 1 i 2), a gdzie plan pozwala, w samej granicy.
+   * `os` to kierunek budynku [rad]: bez okien są tylko jego szczyty, więc ulga dotyczy boków, na które patrzą.
+   */
+  slepa?: true | { os: number };
   /** Bez linii zabudowy w planie budynek może stać przy samej granicy z drogą (§ 11 ust. 7). */
   przyDrodze?: boolean;
   /**
@@ -32,13 +35,22 @@ const rownolegly = (b: Bok, kat: number): boolean => {
   return Math.abs(Math.sin(r)) < 0.34;
 };
 
+/** Czy długa ściana budynku o osi `os` jest zwrócona do tego boku (na choćby jednym odcinku kąt poniżej 45°). */
+const wzdluzOsi = (b: Bok, os: number): boolean =>
+  b.punkty.slice(1).some((k, i) => {
+    const p = b.punkty[i] as Punkt;
+    const L = Math.hypot(k.x - p.x, k.y - p.y);
+    return L > 0.5 && Math.abs((k.x - p.x) * Math.cos(os) + (k.y - p.y) * Math.sin(os)) / L > Math.SQRT1_2;
+  });
+
 /** Odsunięcie od drogi, gdy plan nie podaje linii zabudowy: ostrożne założenie projektowe [m]. */
 export const DOMYSLNA_LINIA_ZABUDOWY = 5;
 
 /** Ile metrów i dlaczego trzeba odsunąć ścianę z oknami od danego boku działki. */
 export function odsuniecie(b: Bok, w: WarunkiObszaru): { metry: number; powod: string } {
-  if (w.slepa && w.wGranicy?.includes(b.id)) return { metry: 0, powod: WT.PODSTAWY.wGranicy };
-  const zwykle = WT.odlegloscOdGranicy({ ...w, okna: !w.slepa });
+  const slepa = w.slepa === true || (w.slepa !== undefined && !wzdluzOsi(b, w.slepa.os));
+  if (slepa && w.wGranicy?.includes(b.id)) return { metry: 0, powod: WT.PODSTAWY.wGranicy };
+  const zwykle = WT.odlegloscOdGranicy({ ...w, okna: !slepa });
   switch (b.sasiedztwo) {
     case 'droga':
       return w.liniaZabudowy !== undefined
