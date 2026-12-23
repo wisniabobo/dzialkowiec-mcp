@@ -142,8 +142,7 @@ export async function* rekordyRcn(warstwa, powiat, pola, dodatkowy = '') {
     let pobrane = 0;
     for (let puste = 0; pobrane < spodziewane && puste < 4; ) {
       const strona = { COUNT: 5000, SORTBY: 'gid ASC', PROPERTYNAME: pola };
-      const xml =
-        (await pobierz(adresRcn(warstwa, powiat, gid, zakres[1], dodatkowy, strona)))?.toString('utf8') ?? '';
+      const xml = (await pobierz(adresRcn(warstwa, powiat, gid, zakres[1], dodatkowy, strona)))?.toString('utf8') ?? '';
       const rekordy = xml.split('<wfs:member>').slice(1);
       if (!rekordy.length) puste++;
       for (const r of rekordy) {

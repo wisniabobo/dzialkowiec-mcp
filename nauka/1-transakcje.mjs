@@ -60,7 +60,9 @@ for (const w of WARSTWY.filter((x) => !process.argv[4] || x.nazwa === process.ar
     }
     await plik.zamknij();
     razem += ile;
-    console.log(`${w.nazwa} ${powiat} ${ile}/${spodziewane}${ile < spodziewane * 0.99 ? ' NIEPEŁNE' : ''} (razem ${razem})`);
+    console.log(
+      `${w.nazwa} ${powiat} ${ile}/${spodziewane}${ile < spodziewane * 0.99 ? ' NIEPEŁNE' : ''} (razem ${razem})`,
+    );
   });
   console.log(`KONIEC ${w.nazwa}: ${razem}`);
 }

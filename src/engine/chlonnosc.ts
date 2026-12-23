@@ -21,6 +21,7 @@ import {
   type Limity,
   liczbaDomow,
   MIN_DLUGOSC,
+  MIN_PLOMBA,
   naddatek,
   odejmijDom,
   type Program,
@@ -267,6 +268,7 @@ function rozstrzygnij(z: ZapytanieChlonnosci) {
     wysokoscKondygnacji: h,
     parterUslugowy: !!z.zalozenia?.parterUslugowy,
     maks: false,
+    minDlugosc: wielorodzinna && u.wGranicy?.length ? MIN_PLOMBA : MIN_DLUGOSC[z.zabudowa],
   };
   return { limity, program, parametry, uwagi };
 }
@@ -311,9 +313,13 @@ const warunkiObszaru = (z: ZapytanieChlonnosci, n: number, maks = false): Warunk
   liniaZabudowy: z.ustalenia.liniaZabudowy,
   przyDrodze: maks,
   waska: waskaOs(z),
+  wGranicy: z.ustalenia.wGranicy,
   // Hala ponad 1000 m² trzyma 30 m od cudzych domów (§ 11 ust. 9), a od innych budynków 15 m (§ 283, PM do 4000 MJ/m²).
   ...(z.zabudowa === 'magazynowa' ? { odBudynkow: { mieszkalne: WT.HALA.odMieszkan, inne: WT.HALA.odInnych } } : {}),
 });
+
+/** Najwęższy dom na wąskiej działce [m]: pokój i schody obok siebie. Założenie. */
+const MIN_FRONT = 4.5;
 
 function rzutyDomow(z: ZapytanieChlonnosci, n: number): [number, number][] {
   const cel = z.zalozenia?.srednieMieszkanie;
@@ -321,7 +327,7 @@ function rzutyDomow(z: ZapytanieChlonnosci, n: number): [number, number][] {
     // Dom na całą dostępną szerokość, wydłużony w głąb działki.
     const szer = Math.floor((ksztalt(z.dzialka.obrys).szerokosc - 2 * WASKA_ODLEGLOSC) * 10) / 10;
     // Od strony drogi odsunięcie bywa większe niż 1,5 m, stąd kilka szerokości do wyboru.
-    const fronty = [0, 0.5, 1.5, 3].map((m) => Math.min(14, szer - m)).filter((f) => f >= 4.5);
+    const fronty = [0, 0.5, 1.5, 3].map((m) => Math.min(14, szer - m)).filter((f) => f >= MIN_FRONT);
     if (fronty.length)
       return fronty.flatMap((f) =>
         (cel ? [cel / (n * 0.78) / f] : [9, 11, 13]).map((g): [number, number] => [f, Math.min(16, g)]),
@@ -341,8 +347,13 @@ function generujUklady(z: ZapytanieChlonnosci, n: number, wysokosc: number, maks
   const wielorodzinny = z.zabudowa === 'wielorodzinna';
   const warunki = warunkiObszaru(z, n, maks);
   const pelny = obszarZabudowy(z.dzialka, warunki, z.otoczenie);
-  if (pole(pelny) < 60) return [];
-  const slepySzczyt = maks ? obszarZabudowy(z.dzialka, { ...warunki, slepa: true }, z.otoczenie) : undefined;
+  const minimum = u.wGranicy?.length ? MIN_PLOMBA : RODZAJE.wielorodzinna.minDlugosc;
+  if (pole(pelny) < (u.wGranicy?.length ? 25 : 60)) return [];
+  // Szczyty bez okien: w wariancie maksymalnym metr bliżej, a gdy plan pozwala stanąć w granicy, aż do niej.
+  const wGranicy = !!u.wGranicy?.length;
+  const slepySzczyt =
+    maks || wGranicy ? obszarZabudowy(z.dzialka, { ...warunki, slepa: true }, z.otoczenie) : undefined;
+  const wysuniecie = wGranicy ? WT.odlegloscOdGranicy({ ...warunki, okna: true }) : 1;
   const srodm = u.srodmiejska ? 0.5 : 1;
   const wymagana = Math.min(WT.PRZESLANIANIE.maksOdleglosc, wysokosc - OKNO_PARTERU) * srodm;
   // Wariant ostrożny zachowuje § 12 w obie strony: my nie zasłaniamy okien sąsiada, a jego budynek nie zasłania naszych.
@@ -370,8 +381,12 @@ function generujUklady(z: ZapytanieChlonnosci, n: number, wysokosc: number, maks
     modul: number | undefined;
     plac?: { strona: 1 | -1; glebokosc: number; obszar: Obszar };
   }
+  // Gdy po odsunięciu od granic zostaje pas węższy niż zwykły budynek, próbujemy też płytszych.
+  const [najplytszy = 0] = rodzaj.trakty;
+  const wasko = rodzaj.waskie.length > 0 && pole(odsun(pelny, -najplytszy / 2)) < 0.2 * pole(pelny);
+  const waskie = wasko ? rodzaj.waskie : [];
   const uzytkowe = (): Typ[] =>
-    rodzaj.trakty.flatMap((glebokosc): Typ[] => {
+    [...waskie, ...rodzaj.trakty].flatMap((glebokosc): Typ[] => {
       const t = { glebokosc, szczyt: 15, min: rodzaj.minDlugosc, max: rodzaj.maksDlugosc, modul: undefined };
       if (!rodzaj.plac) return [{ ...t, odstep: Math.max(minOdstep, 12) }];
       // Ciągniki siodłowe potrzebują ok. 35 m placu; małej hali do 24 m wystarcza 20 m dla mniejszych aut.
@@ -386,9 +401,8 @@ function generujUklady(z: ZapytanieChlonnosci, n: number, wysokosc: number, maks
     ? uzytkowe()
     : wielorodzinny
       ? [
-          // Trakty z 10–90% polskich bloków; wariant maksymalny sięga po głębsze, korytarzowe.
-          ...(maks ? [13.5, 15, 16.5, 18] : [12, 13.5, 15]).flatMap((glebokosc) =>
-            odstepy.map((odstep) => ({ glebokosc, odstep, szczyt: 8, min: 14, max: 66, modul: undefined })),
+          ...[...waskie, ...(maks ? [13.5, 15, 16.5, 18] : rodzaj.trakty)].flatMap((glebokosc) =>
+            odstepy.map((odstep) => ({ glebokosc, odstep, szczyt: 8, min: minimum, max: 66, modul: undefined })),
           ),
           ...(n >= 5
             ? odstepy.slice(0, 2).map((odstep) => ({
@@ -439,6 +453,7 @@ function generujUklady(z: ZapytanieChlonnosci, n: number, wysokosc: number, maks
             przesuniecie,
             kotwica: 0,
             slepySzczyt,
+            wysuniecie,
             plac: t.plac,
           });
           if (s.length) kandydaci.push({ s, p: s.reduce((a, q) => a + q.dlugosc * q.glebokosc, 0) });
@@ -525,6 +540,26 @@ interface Dopracowany extends Wariant {
   bezStrat: boolean;
 }
 
+/** Budynki jako bryły: wysokość, cofnięte ostatnie piętro i plac przy dokach. */
+function brylyStanu(stan: Stan, pr: Program): Bryla[] {
+  const h = wysokoscBudynku(stan.kondygnacje, pr);
+  const glebokosc = stan.skrzydla[0]?.glebokosc ?? 12;
+  const { cokol } = naddatek(pr.maks);
+  const zGora = pr.zabudowa === 'wielorodzinna' && !pr.maks && stan.kondygnacje >= MODEL.cofnietaOd;
+  const bryly: Bryla[] = stan.rzuty.map((r) => ({
+    rzut: r[0] as Pierscien,
+    kondygnacje: stan.kondygnacje,
+    wysokosc: h,
+    glebokosc,
+    lokale: liczbaDomow(pr.zabudowa, pole(r) / glebokosc),
+    cokol,
+    wysokoscKondygnacji: pr.wysokoscKondygnacji,
+    cofnieta: zGora ? cofnij(r) : undefined,
+  }));
+  for (const [i, q] of stan.skrzydla.entries()) if (q.plac && bryly[i]) bryly[i].plac = rzutPlacu(q);
+  return bryly;
+}
+
 /**
  * Rysuje teren i bada słońce. Gdy parking albo zieleń się nie mieszczą, skraca budynki. W trybie dokładnym
  * szuka potem największej długości, która jeszcze się mieści, żeby nie oddać za dużo.
@@ -536,21 +571,7 @@ function dopracuj(k: Kandydat, x: Kontekst, nazwa: string, dokladnie = false, be
   const A = l.powierzchniaDzialki;
 
   const narysuj = (stan: Stan) => {
-    const h = wysokoscBudynku(stan.kondygnacje, pr);
-    const glebokosc = stan.skrzydla[0]?.glebokosc ?? 12;
-    const { cokol } = naddatek(pr.maks);
-    const zGora = wielorodzinna && !pr.maks && stan.kondygnacje >= MODEL.cofnietaOd;
-    const bryly: Bryla[] = stan.rzuty.map((r) => ({
-      rzut: r[0] as Pierscien,
-      kondygnacje: stan.kondygnacje,
-      wysokosc: h,
-      glebokosc,
-      lokale: liczbaDomow(pr.zabudowa, pole(r) / glebokosc),
-      cokol,
-      wysokoscKondygnacji: pr.wysokoscKondygnacji,
-      cofnieta: zGora ? cofnij(r) : undefined,
-    }));
-    for (const [i, q] of stan.skrzydla.entries()) if (q.plac && bryly[i]) bryly[i].plac = rzutPlacu(q);
+    const bryly = brylyStanu(stan, pr);
     const teren = zaplanujTeren({
       dzialka: z.dzialka,
       zabudowa: pr.zabudowa,
@@ -588,7 +609,7 @@ function dopracuj(k: Kandydat, x: Kontekst, nazwa: string, dokladnie = false, be
   const pasuje = (r: Rysunek) => !r.zaMaloMiejsc && !r.zaMaloZieleni;
   /** Ten sam układ skrócony do ułamka `f` długości. */
   const skrocony = (f: number): Stan | null => {
-    const s = skroc(k.stan.skrzydla, f, MIN_DLUGOSC[pr.zabudowa]);
+    const s = skroc(k.stan.skrzydla, f, pr.minDlugosc);
     const st = s.length ? policzStan(s, k.stan.kondygnacje, l, pr, k.parkowanie) : null;
     return st && uzytkowa(st.powierzchnie) > 0 ? st : null;
   };
@@ -683,6 +704,59 @@ function coOgranicza(intensywnosc: number, zabudowa: number, stan: Stan, l: Limi
   return stan.kondygnacje >= l.kondygnacje ? 'wysokość' : 'odległości od granic i sąsiadów';
 }
 
+/** Światło w mieszkaniach i u sąsiadów. Zależy tylko od budynków, więc można je zbadać przed rysowaniem terenu. */
+function kontroleSlonca(z: ZapytanieChlonnosci, bryly: Bryla[], s: ReturnType<typeof zbadajSlonce>): Kontrola[] {
+  const wielorodzinny = z.zabudowa === 'wielorodzinna';
+  const k: Kontrola[] = [];
+  const dodaj = (nazwa: string, ok: boolean | 'uwaga', opis: string, podstawa: string) =>
+    k.push({ nazwa, status: ok === 'uwaga' ? 'uwaga' : ok ? 'spełnione' : 'niespełnione', opis, podstawa });
+  if (wielorodzinny) {
+    // W głębokim trakcie z korytarzem mieszkania są jednostronne, więc słabej strony nie uratuje przewietrzanie.
+    const trakt = bryly[0]?.glebokosc ?? 0;
+    const jednostronne = trakt > 15.5 && trakt < 20;
+    dodaj(
+      'Nasłonecznienie mieszkań',
+      s.udzial >= 0.85 ? true : s.udzial >= (jednostronne ? 0.7 : 0.4) ? 'uwaga' : false,
+      `${proc(s.udzial)} okien ma ${pl(s.wymaganeGodziny, 1)} h słońca w równonoc${
+        s.slabeStrony.length ? `; od strony: ${s.slabeStrony.join(', ')} potrzebne mieszkania na dwie strony` : ''
+      }`,
+      WT.PODSTAWY.naslonecznienie,
+    );
+  } else if (czyDomy(z.zabudowa))
+    dodaj(
+      'Nasłonecznienie domów',
+      s.bezSlonca === 0,
+      s.bezSlonca === 0
+        ? `w każdym domu jest pokój z ${pl(s.wymaganeGodziny, 1)} h słońca w równonoc`
+        : `w ${s.bezSlonca} z ${bryly.length} budynków żaden pokój nie ma ${pl(s.wymaganeGodziny, 1)} h słońca`,
+      WT.PODSTAWY.naslonecznienie,
+    );
+  if (s.przeslonieteUdzial > 0.02 && z.zabudowa !== 'magazynowa' && z.zabudowa !== 'handlowa') {
+    // W domu okna pokoi można przenieść na wolne ściany, w bloku mieszkania są z każdej strony.
+    const granica = czyDomy(z.zabudowa) ? 0.5 : 0.15;
+    dodaj(
+      'Przesłanianie własnych okien',
+      s.przeslonieteUdzial < granica ? 'uwaga' : false,
+      !czyDomy(z.zabudowa)
+        ? `${proc(s.przeslonieteUdzial)} elewacji parteru bez wolnego kąta 60°`
+        : `na ${proc(s.przeslonieteUdzial)} ścian parteru sąsiedni budynek stoi za blisko; tam nie planuj okien pokoi`,
+      WT.PODSTAWY.przeslanianie,
+    );
+  }
+  if (s.sasiedziZbadani) {
+    const zle = s.sasiedziPogorszeni + s.sasiedziPrzeslonieci;
+    dodaj(
+      'Światło u sąsiadów',
+      zle === 0 ? true : s.sasiedziPrzeslonieci > 2 ? false : 'uwaga',
+      zle === 0
+        ? 'budynek nie zabiera sąsiadom wymaganego światła'
+        : `punkty elewacji sąsiadów z zasłoniętym oknem: ${s.sasiedziPrzeslonieci}, ze zbyt krótkim słońcem: ${s.sasiedziPogorszeni}`,
+      `${WT.PODSTAWY.przeslanianie}, § 56`,
+    );
+  }
+  return k;
+}
+
 function kontrole(w: Wariant, x: Kontekst, braki: string[], s: ReturnType<typeof zbadajSlonce>): Kontrola[] {
   const { z, limity: l } = x;
   const wielorodzinny = z.zabudowa === 'wielorodzinna';
@@ -719,7 +793,7 @@ function kontrole(w: Wariant, x: Kontekst, braki: string[], s: ReturnType<typeof
   for (const b of z.dzialka.boki) {
     const warunki = warunkiObszaru(z, n, x.program.maks);
     const zOknami = odsuniecie(b, warunki).metry;
-    const bez = x.program.maks ? odsuniecie(b, { ...warunki, slepa: true }).metry : zOknami;
+    const bez = x.program.maks || warunki.wGranicy?.length ? odsuniecie(b, { ...warunki, slepa: true }).metry : zOknami;
     for (const q of w.bryly) {
       for (const [i, p] of q.rzut.entries()) {
         const k = q.rzut[(i + 1) % q.rzut.length] as Punkt;
@@ -824,39 +898,7 @@ function kontrole(w: Wariant, x: Kontekst, braki: string[], s: ReturnType<typeof
   if (RODZAJE[z.zabudowa].ciagly && !w.teren.odpady)
     dodaj('Odpady', 'uwaga', 'brak miejsca 10 m od okien; śmietnik trzeba umieścić w budynku', WT.PODSTAWY.odpady);
 
-  if (wielorodzinny) {
-    // W głębokim trakcie z korytarzem mieszkania są jednostronne, więc słabej strony nie uratuje przewietrzanie.
-    const trakt = w.bryly[0]?.glebokosc ?? 0;
-    const jednostronne = trakt > 15.5 && trakt < 20;
-    dodaj(
-      'Nasłonecznienie mieszkań',
-      s.udzial >= 0.85 ? true : s.udzial >= (jednostronne ? 0.7 : 0.4) ? 'uwaga' : false,
-      `${proc(s.udzial)} okien ma ${pl(s.wymaganeGodziny, 1)} h słońca w równonoc${
-        s.slabeStrony.length ? `; od strony: ${s.slabeStrony.join(', ')} potrzebne mieszkania na dwie strony` : ''
-      }`,
-      WT.PODSTAWY.naslonecznienie,
-    );
-  } else if (czyDomy(z.zabudowa))
-    dodaj(
-      'Nasłonecznienie domów',
-      s.bezSlonca === 0,
-      s.bezSlonca === 0
-        ? `w każdym domu jest pokój z ${pl(s.wymaganeGodziny, 1)} h słońca w równonoc`
-        : `w ${s.bezSlonca} z ${w.bryly.length} budynków żaden pokój nie ma ${pl(s.wymaganeGodziny, 1)} h słońca`,
-      WT.PODSTAWY.naslonecznienie,
-    );
-  if (s.przeslonieteUdzial > 0.02 && z.zabudowa !== 'magazynowa' && z.zabudowa !== 'handlowa') {
-    // W domu okna pokoi można przenieść na wolne ściany, w bloku mieszkania są z każdej strony.
-    const granica = czyDomy(z.zabudowa) ? 0.5 : 0.15;
-    dodaj(
-      'Przesłanianie własnych okien',
-      s.przeslonieteUdzial < granica ? 'uwaga' : false,
-      !czyDomy(z.zabudowa)
-        ? `${proc(s.przeslonieteUdzial)} elewacji parteru bez wolnego kąta 60°`
-        : `na ${proc(s.przeslonieteUdzial)} ścian parteru sąsiedni budynek stoi za blisko; tam nie planuj okien pokoi`,
-      WT.PODSTAWY.przeslanianie,
-    );
-  }
+  k.push(...kontroleSlonca(z, w.bryly, s));
   if (warunkiObszaru(z, n).waska !== undefined)
     dodaj(
       'Wąska działka',
@@ -864,17 +906,6 @@ function kontrole(w: Wariant, x: Kontekst, braki: string[], s: ReturnType<typeof
       `ściany boczne bez okien, ${pl(WASKA_ODLEGLOSC, 1)} m od granicy; wolno, bo na działce nie mieści się kwadrat 16 × 16 m`,
       WT.PODSTAWY.waskaDzialka,
     );
-  if (s.sasiedziZbadani) {
-    const zle = s.sasiedziPogorszeni + s.sasiedziPrzeslonieci;
-    dodaj(
-      'Światło u sąsiadów',
-      zle === 0 ? true : s.sasiedziPrzeslonieci > 2 ? false : 'uwaga',
-      zle === 0
-        ? 'budynek nie zabiera sąsiadom wymaganego światła'
-        : `punkty elewacji sąsiadów z zasłoniętym oknem: ${s.sasiedziPrzeslonieci}, ze zbyt krótkim słońcem: ${s.sasiedziPogorszeni}`,
-      `${WT.PODSTAWY.przeslanianie}, § 56`,
-    );
-  }
   if (wielorodzinny && WT.czyWinda(n))
     dodaj('Winda', true, 'wymagana od 3 kondygnacji, uwzględniona w PUM', WT.PODSTAWY.winda);
   return k;
@@ -950,21 +981,83 @@ function policzDzwignie(uklady: Uklady, x: Kontekst, baza: Kandydat, dolicz: (n:
 const BLIZEJ_DROGI = 2;
 
 export function policzChlonnosc(z: ZapytanieChlonnosci): Chlonnosc {
-  const w = policz(z);
-  if (w.warianty.length || z.ustalenia.liniaZabudowy !== undefined) return w;
-  // 5 m od drogi to nasze założenie, a nie przepis. Zanim powiemy „nic się nie mieści”, próbujemy bliżej.
-  const blizej = policz({ ...z, ustalenia: { ...z.ustalenia, liniaZabudowy: BLIZEJ_DROGI } });
-  if (!blizej.warianty.length) return w;
-  return {
-    ...blizej,
-    uwagi: [
-      `Budynek mieści się tylko ${BLIZEJ_DROGI} m od granicy z drogą. Przepis na to pozwala (${WT.PODSTAWY.granicaDroga}), ale sprawdź linię zabudowy w planie.`,
-      ...blizej.uwagi,
-    ],
-  };
+  const { powody, ...w } = policz(z);
+  // Sam wariant maksymalny nie wystarcza: to skrajność, a pytanie brzmi, co da się tu zbudować normalnie.
+  const zwykle = (c: Chlonnosc) => c.warianty.some((v) => v.id !== 'MAKS');
+  if (zwykle(w)) return w;
+  if (z.ustalenia.liniaZabudowy === undefined) {
+    // 5 m od drogi to nasze założenie, a nie przepis. Zanim powiemy „nic się nie mieści”, próbujemy bliżej.
+    const { powody: _, ...blizej } = policz({
+      ...z,
+      ustalenia: { ...z.ustalenia, liniaZabudowy: BLIZEJ_DROGI },
+    });
+    if (zwykle(blizej))
+      return {
+        ...blizej,
+        uwagi: [
+          `Budynek mieści się tylko ${BLIZEJ_DROGI} m od granicy z drogą. Przepis na to pozwala (${WT.PODSTAWY.granicaDroga}), ale sprawdź linię zabudowy w planie.`,
+          ...blizej.uwagi,
+        ],
+      };
+  }
+  return w.warianty.length ? w : { ...w, uwagi: [...w.uwagi, dlaczegoNic(z, powody), ...coSieZmiesci(z)] };
 }
 
-function policz(z: ZapytanieChlonnosci): Chlonnosc {
+/** Szerokość najszerszego miejsca [m]: dwa razy tyle, o ile da się je zwęzić z każdej strony. */
+function najszerzej(o: Obszar): number {
+  let [miesci, zaDuzo] = [0, 60];
+  for (let i = 0; i < 12; i++) {
+    const s = (miesci + zaDuzo) / 2;
+    if (pole(odsun(o, -s)) > 0.01) miesci = s;
+    else zaDuzo = s;
+  }
+  return 2 * miesci;
+}
+
+/** Jedno zdanie z liczbami, dlaczego na działce nic nie stanie. */
+function dlaczegoNic(z: ZapytanieChlonnosci, powody: Set<string>): string {
+  const rodzaj = RODZAJE[z.zabudowa];
+  const nic = 'Na tej działce nie mieści się żaden budynek tego typu';
+  if (powody.size)
+    return `${nic}: ściany by się zmieściły, ale ${[...powody].map((p) => CZEGO_BRAKUJE[p]).join(' i ')}.`;
+  const miejsce = najszerzej(obszarZabudowy(z.dzialka, warunkiObszaru(z, 1), z.otoczenie));
+  if (miejsce < 1) return `${nic}: po odsunięciu od granic, dróg i sąsiednich budynków nie zostaje na niego miejsce.`;
+  const plac = rodzaj.plac ? 20 : 0;
+  const trzeba = rodzaj.ciagly
+    ? Math.min(...rodzaj.trakty, ...rodzaj.waskie) + plac
+    : waskaOs(z) !== undefined
+      ? MIN_FRONT
+      : Math.min(...rzutyDomow(z, 1).flat());
+  return miejsce < trzeba
+    ? `${nic}: po odsunięciu od granic i sąsiednich budynków zostaje pas szeroki najwyżej na ${pl(miejsce, 1)} m, a ${rodzaj.budynek}${plac ? ' z placem przy dokach' : ''} potrzebuje co najmniej ${pl(trzeba, 1)} m.`
+    : `${nic}: zostaje pas szeroki na ${pl(miejsce, 1)} m, ale za krótki albo limity planu są mniejsze niż najmniejszy sensowny budynek.`;
+}
+const CZEGO_BRAKUJE: Record<string, string> = {
+  'Miejsca postojowe': 'zabrakłoby miejsca na wymagane parkingi',
+  Zieleń: 'zabrakłoby miejsca na wymaganą zieleń',
+  'Dojazd do doków': 'ciężarówki nie miałyby jak wjechać na plac',
+};
+
+/** Zamiast „sprawdź inny rodzaj zabudowy” sprawdzamy go sami, przy tych samych limitach. */
+function coSieZmiesci(z: ZapytanieChlonnosci): string[] {
+  if (z.dzialka.powierzchnia > 10_000) return [];
+  const { mieszkalny } = RODZAJE[z.zabudowa];
+  const inne = (Object.keys(RODZAJE) as Zabudowa[]).filter(
+    (k) => k !== z.zabudowa && RODZAJE[k].mieszkalny === mieszkalny,
+  );
+  const mieszczaSie = inne.flatMap((zabudowa) => {
+    const w = policz({ ...z, zabudowa, zalozenia: { ileDomow: z.zalozenia?.ileDomow, maksymalny: false } }).warianty[0];
+    return w ? [`${RODZAJE[zabudowa].budynek} (${pl(uzytkowa(w.powierzchnie))} m² powierzchni użytkowej)`] : [];
+  });
+  return [
+    mieszczaSie.length
+      ? `Przy tych samych limitach zmieści się: ${mieszczaSie.join(', ')}. Sprawdź, czy plan to dopuszcza.`
+      : 'Inne rodzaje zabudowy z tej grupy też się nie mieszczą. Zostaje połączenie z sąsiednią działką.',
+  ];
+}
+
+/** Wynik i to, czego zabrakło układom, które odpadły dopiero na rysunku. */
+function policz(z: ZapytanieChlonnosci): Chlonnosc & { powody: Set<string> } {
   const { limity, program, parametry, uwagi } = rozstrzygnij(z);
   const wielorodzinna = z.zabudowa === 'wielorodzinna';
   const zbieznosc = zbieznoscPuwg(z.dlugosc, z.szerokosc);
@@ -999,6 +1092,7 @@ function policz(z: ZapytanieChlonnosci): Chlonnosc {
   }
 
   const warianty: Dopracowany[] = [];
+  const powody = new Set<string>();
   let glowny: Kandydat | null = null;
   for (const s of strategie) {
     const lista = kandydaci(uklady, limity, program, s.p, s.n);
@@ -1017,7 +1111,11 @@ function policz(z: ZapytanieChlonnosci): Chlonnosc {
       const w = dopracuj(k, x, s.nazwa);
       if (w.bezStrat) pelne.add(rodzajUkladu(k));
       // Wariant, który nie mieści parkingu albo zieleni, nie jest wariantem. Zostaje informacja, że się nie da.
-      if (niemozliwy(w)) continue;
+      const brak = niemozliwy(w);
+      if (brak) {
+        powody.add(brak);
+        continue;
+      }
       if (!naj || w.ocena > naj.ocena) [naj, najKandydat] = [w, k];
     }
     if (naj && najKandydat && !naj.bezStrat) {
@@ -1048,10 +1146,6 @@ function policz(z: ZapytanieChlonnosci): Chlonnosc {
     uwagi.push('Nie rozpoznano boku od strony drogi. Wjazd narysowano od boku A; wskaż właściwy bok, jeśli jest inny.');
   if (z.otoczenie.budynki.some((b) => b.wysokoscZ === 'szacunek'))
     uwagi.push('Wysokości części sąsiednich budynków są szacowane, więc cień i przesłanianie to przybliżenie.');
-  if (!warianty.length)
-    uwagi.push(
-      'Przy tych ustaleniach i odległościach nie mieści się żaden budynek tego typu. Sprawdź inny rodzaj zabudowy.',
-    );
 
   return {
     dzialka: z.dzialka,
@@ -1062,6 +1156,7 @@ function policz(z: ZapytanieChlonnosci): Chlonnosc {
     warianty: warianty.map(({ ocena: _, bezStrat: __, ...w }) => w),
     dzwignie: glowny ? policzDzwignie(uklady, x, glowny, uloz) : [],
     uwagi,
+    powody,
   };
 }
 
@@ -1097,6 +1192,10 @@ function wariantMaksymalny(x: Kontekst, wybor: Zalozenia['parkowanie'], zwykly?:
       );
       for (const k of roznorodne(poPum, l.powierzchniaDzialki > 20_000 ? 6 : 14)) {
         if (naj && k.stan.powierzchnie.pum <= naj.powierzchnie.pum) break;
+        // Układ, który zabiera światło sobie albo sąsiadom, odpada, zanim zaczniemy rysować parkingi i place.
+        const bryly = brylyStanu(k.stan, y.program);
+        const slonce = zbadajSlonce(bryly, z.otoczenie.budynki, y.slonce, !!u.srodmiejska);
+        if (kontroleSlonca(z, bryly, slonce).some((c) => c.status === 'niespełnione')) continue;
         const w = dopracuj(k, y, 'Maksymalne upakowanie', true);
         if (w.kontrole.some((c) => c.status === 'niespełnione')) continue;
         if (!naj || w.powierzchnie.pum > naj.powierzchnie.pum) naj = { ...w, chwyty: chwyty(w, y, zwykly) };
@@ -1172,10 +1271,9 @@ function chwyty(w: Wariant, x: Kontekst, zwykly?: Wariant): Chwyt[] {
   return lista.filter((c): c is Chwyt => c !== false);
 }
 
-const niemozliwy = (w: Wariant) =>
-  w.kontrole.some(
-    (c) => c.status === 'niespełnione' && ['Miejsca postojowe', 'Zieleń', 'Dojazd do doków'].includes(c.nazwa),
-  );
+/** Nazwa kontroli, przez którą wariant w ogóle nie istnieje. */
+const niemozliwy = (w: Wariant): string | undefined =>
+  w.kontrole.find((c) => c.status === 'niespełnione' && c.nazwa in CZEGO_BRAKUJE)?.nazwa;
 
 /** Cechy, po których odróżniamy układy; lustrzane odbicia mają ten sam rodzaj. */
 const rodzajUkladu = (k: Kandydat): string =>

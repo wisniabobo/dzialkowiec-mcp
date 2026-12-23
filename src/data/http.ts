@@ -1,4 +1,8 @@
+import { setDefaultAutoSelectFamilyAttemptTimeout } from 'node:net';
 import { KONFIG } from '../config.js';
+
+// Domyślne pół sekundy na nawiązanie połączenia to za mało przy wolniejszym łączu.
+setDefaultAutoSelectFamilyAttemptTimeout(1500);
 
 /** Błąd źródła danych. Komunikat jest gotowy do pokazania użytkownikowi. */
 export class BladZrodla extends Error {
@@ -72,6 +76,15 @@ async function zajmij(serwer: string): Promise<() => void> {
 }
 
 const ZERWANE = /UND_ERR_SOCKET|ECONNRESET|EPIPE/;
+
+/**
+ * Serwer, który dwa razy z rzędu nie odpowiedział w terminie, przez trzy minuty nie jest pytany.
+ * Dotyczy źródeł pomocniczych (jedna próba), żeby awaria urzędu nie wydłużała każdej analizy.
+ */
+const PRZERWA_PO_CISZY = 3 * MINUTA;
+const cisza = new Map<string, { ile: number; doKiedy: number }>();
+const milczy = (serwer: string, proby: number) =>
+  proby === 1 && (cisza.get(serwer)?.ile ?? 0) >= 2 && (cisza.get(serwer)?.doKiedy ?? 0) > Date.now();
 const oczekujace = new Map<string, Promise<Odpowiedz>>();
 
 export function pobierz(url: string, o: OpcjePobrania): Promise<Odpowiedz> {
@@ -100,12 +113,14 @@ async function pobierzTeraz(url: string, o: OpcjePobrania): Promise<Odpowiedz> {
     if (i > 0) await new Promise((r) => setTimeout(r, (o.przerwa ?? 350) * 3 ** Math.min(1, i - 1)));
     const zwolnij = await zajmij(serwer);
     try {
+      if (milczy(serwer, proby)) throw new BladZrodla(o.zrodlo, 'serwer nie odpowiada');
       const r = await fetch(url, {
         method: o.body ? 'POST' : 'GET',
         body: o.body,
         headers: { 'user-agent': KONFIG.userAgent, ...o.naglowki },
         signal: AbortSignal.timeout(limit),
       });
+      cisza.delete(serwer);
       if (!r.ok) {
         ostatni = new BladZrodla(o.zrodlo, `serwer odpowiedział kodem ${r.status}`, r.status);
         await r.body?.cancel();
@@ -118,6 +133,8 @@ async function pobierzTeraz(url: string, o: OpcjePobrania): Promise<Odpowiedz> {
       // Serwery geoportalu potrafią zerwać co któreś połączenie bez odpowiedzi. Następne zwykle przechodzi,
       // więc takie próby nie liczą się do limitu (najwyżej trzy).
       if (ZERWANE.test(String((e as { cause?: { code?: string } }).cause?.code)) && zerwane < 3) zerwane++;
+      if ((e as Error).name === 'TimeoutError')
+        cisza.set(serwer, { ile: (cisza.get(serwer)?.ile ?? 0) + 1, doKiedy: Date.now() + PRZERWA_PO_CISZY });
       ostatni =
         e instanceof BladZrodla
           ? e

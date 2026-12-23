@@ -28,6 +28,8 @@ export interface Program {
   parterUslugowy: boolean;
   /** Wariant maksymalny: oszczędny rzut, zielony dach, garaż po granicę, pełna ostatnia kondygnacja. */
   maks: boolean;
+  /** Najkrótszy budynek [m]; plomba w pierzei bywa węższa niż wolno stojący blok. */
+  minDlugosc: number;
 }
 
 /** Powierzchnia terenu na jedno miejsce razem z drogą manewrową i dojazdem [m²]. */
@@ -180,6 +182,8 @@ export function stanRzutow(
 
 /** Szerokość segmentu w szeregu [m]. */
 export const SEGMENT = 6.5;
+/** Szerokość plomby między ścianami w granicach działki [m]. */
+export const MIN_PLOMBA = 9;
 export const MIN_DLUGOSC: Record<Zabudowa, number> = {
   wielorodzinna: RODZAJE.wielorodzinna.minDlugosc,
   szeregowa: 3 * SEGMENT,
@@ -217,7 +221,7 @@ export function dopasuj(
   if (skrzydla.length === 0) return null;
   const pelny = policzStan(skrzydla, n, l, pr, parkowanie);
   if (pelny.naruszenia.length === 0) return { stan: pelny, ogranicza: null };
-  const minL = MIN_DLUGOSC[pr.zabudowa];
+  const minL = pr.minDlugosc;
 
   if (!RODZAJE[pr.zabudowa].ciagly) {
     // Domy ubywają po sztuce: od najkrótszych szeregów i ostatnich segmentów.

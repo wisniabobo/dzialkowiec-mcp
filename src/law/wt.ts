@@ -80,6 +80,7 @@ export const PODSTAWY = {
   granica: przepis('WT', '§ 11 ust. 1–2'),
   granicaDroga: przepis('WT', '§ 11 ust. 7'),
   waskaDzialka: przepis('WT', '§ 11 ust. 3 pkt 3'),
+  wGranicy: przepis('WT', '§ 11 ust. 3 pkt 1–2'),
   przeslanianie: przepis('WT', '§ 12'),
   dojazd: przepis('WT', '§ 13'),
   parking: przepis('WT', '§ 16'),

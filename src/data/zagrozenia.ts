@@ -58,10 +58,13 @@ export interface DaneWejsciowe {
   dzialka: Dzialka;
   ewidencja: Ewidencja | null;
   osm: OtoczenieOsm | null;
-  /** Czy obowiązuje plan miejscowy (wpływa na ocenę gruntów rolnych). */
-  mpzp: boolean | null;
-  /** Czy działka leży w obszarze uzupełnienia zabudowy. */
-  ouz: boolean;
+  /** Wpływa tylko na ocenę gruntów rolnych, więc reszta sprawdzeń nie czeka na odpowiedź urzędów. */
+  planowanie: Promise<{
+    /** Czy obowiązuje plan miejscowy. */
+    mpzp: boolean | null;
+    /** Czy działka leży w obszarze uzupełnienia zabudowy. */
+    ouz: boolean;
+  }>;
   /** Czy to miasto: w granicach miast grunty rolne nie wymagają zgody na odrolnienie. */
   miasto: boolean;
 }
@@ -306,7 +309,8 @@ const SPRAWDZENIA: Record<Kategoria, Sprawdzenie> = {
     return { poziom: 'ok', fakt: 'brak zabytków z rejestru do 50 m (gminnej ewidencji nie obejmuje)', zrodlo };
   },
 
-  async grunty({ dzialka: d, ewidencja, mpzp, ouz, miasto }) {
+  async grunty({ dzialka: d, ewidencja, planowanie, miasto }) {
+    const { mpzp, ouz } = await planowanie;
     const zrodlo = 'Ewidencja gruntów (GUGiK)';
     if (!ewidencja?.uzytki.length)
       return {

@@ -2,6 +2,8 @@ import type { Zabudowa } from './typy.js';
 
 /** Czym różnią się rodzaje zabudowy z punktu widzenia obliczeń. Wartości to założenia, gdy plan milczy. */
 export interface Rodzaj {
+  /** Nazwa budynku w zdaniu: „a … potrzebuje co najmniej 10 m”. */
+  budynek: string;
   /** Budynek można skrócić o dowolny odcinek; domy ubywają po sztuce. */
   ciagly: boolean;
   /** Mieszkania i domy: obowiązuje nasłonecznienie, a parking trzeba odsunąć od okien. */
@@ -21,11 +23,13 @@ export interface Rodzaj {
   plac: number;
   /** Głębokości budynku, które warto sprawdzić, i skrajne długości [m]. */
   trakty: readonly number[];
+  /** Płytsze budynki na wąskie działki: takie, jak najwęższe 10% stojących w Polsce. */
+  waskie: readonly number[];
   minDlugosc: number;
   maksDlugosc: number;
 }
 
-const MIESZKANIOWY = { mieszkalny: true, wysokoscKondygnacji: 3, zielen: 0.4, plac: 0, trakty: [] };
+const MIESZKANIOWY = { mieszkalny: true, wysokoscKondygnacji: 3, zielen: 0.4, plac: 0, trakty: [], waskie: [] };
 const DOMY = {
   ...MIESZKANIOWY,
   ciagly: false,
@@ -50,6 +54,7 @@ const UZYTKOWY = {
 export const RODZAJE: Record<Zabudowa, Rodzaj> = {
   wielorodzinna: {
     ...MIESZKANIOWY,
+    budynek: 'blok',
     ciagly: true,
     garaz: true,
     powierzchnia: 'PUM',
@@ -57,14 +62,18 @@ export const RODZAJE: Record<Zabudowa, Rodzaj> = {
     kondygnacje: 4,
     maksKondygnacji: Infinity,
     miejsc: 1.5,
+    // Trakty z 10–90% polskich bloków; głębsze, korytarzowe, sprawdza wariant maksymalny.
+    trakty: [12, 13.5, 15],
+    waskie: [10, 11],
     minDlugosc: 14,
     maksDlugosc: 66,
   },
-  szeregowa: DOMY,
-  blizniacza: DOMY,
-  jednorodzinna: DOMY,
+  szeregowa: { ...DOMY, budynek: 'szereg domów' },
+  blizniacza: { ...DOMY, budynek: 'bliźniak' },
+  jednorodzinna: { ...DOMY, budynek: 'dom wolnostojący' },
   biurowa: {
     ...UZYTKOWY,
+    budynek: 'biurowiec',
     garaz: true,
     wysokoscKondygnacji: 3.6,
     kondygnacje: 4,
@@ -72,11 +81,13 @@ export const RODZAJE: Record<Zabudowa, Rodzaj> = {
     miejsc: 2,
     plac: 0,
     trakty: [14, 16.5, 19, 22],
+    waskie: [12],
     minDlugosc: 18,
     maksDlugosc: 80,
   },
   handlowa: {
     ...UZYTKOWY,
+    budynek: 'sklep',
     garaz: false,
     wysokoscKondygnacji: 5.5,
     kondygnacje: 1,
@@ -84,11 +95,13 @@ export const RODZAJE: Record<Zabudowa, Rodzaj> = {
     miejsc: 3.5,
     plac: 0,
     trakty: [16, 22, 30, 40],
+    waskie: [13],
     minDlugosc: 16,
     maksDlugosc: 90,
   },
   magazynowa: {
     ...UZYTKOWY,
+    budynek: 'hala',
     garaz: false,
     wysokoscKondygnacji: 11,
     kondygnacje: 1,
@@ -96,6 +109,7 @@ export const RODZAJE: Record<Zabudowa, Rodzaj> = {
     miejsc: 0.5,
     plac: 35,
     trakty: [18, 24, 36, 48, 60, 72, 96],
+    waskie: [],
     minDlugosc: 24,
     maksDlugosc: 240,
   },

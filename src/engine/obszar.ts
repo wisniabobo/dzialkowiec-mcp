@@ -7,6 +7,8 @@ export interface WarunkiObszaru {
   kondygnacje: number;
   wielorodzinny: boolean;
   liniaZabudowy?: number;
+  /** Boki, przy których plan dopuszcza ścianę bez okien w samej granicy. */
+  wGranicy?: string[];
   /** Ściana bez okien może stać metr bliżej granicy (§ 11 ust. 1 i 2). */
   slepa?: boolean;
   /** Bez linii zabudowy w planie budynek może stać przy samej granicy z drogą (§ 11 ust. 7). */
@@ -35,6 +37,7 @@ export const DOMYSLNA_LINIA_ZABUDOWY = 5;
 
 /** Ile metrów i dlaczego trzeba odsunąć ścianę z oknami od danego boku działki. */
 export function odsuniecie(b: Bok, w: WarunkiObszaru): { metry: number; powod: string } {
+  if (w.slepa && w.wGranicy?.includes(b.id)) return { metry: 0, powod: WT.PODSTAWY.wGranicy };
   const zwykle = WT.odlegloscOdGranicy({ ...w, okna: !w.slepa });
   switch (b.sasiedztwo) {
     case 'droga':

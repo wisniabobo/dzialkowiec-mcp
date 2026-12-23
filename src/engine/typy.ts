@@ -22,6 +22,8 @@ export interface Ustalenia {
   miejscNa100m2?: number;
   /** Miejsca na każde 100 m² usług. */
   miejscNa100m2Uslug?: number;
+  /** Litery boków, przy których plan pozwala postawić ścianę bez okien w granicy (§ 11 ust. 3 pkt 1 i 2). */
+  wGranicy?: string[];
   /** Nieprzekraczalna linia zabudowy od granicy z drogą [m]. */
   liniaZabudowy?: number;
   /** Czy plan lub WZ wskazuje zabudowę śródmiejską. */

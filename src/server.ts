@@ -115,9 +115,13 @@ const parametry = {
   parter_uslugowy: z.boolean().optional(),
   min_dzialka: z.number().positive().optional().describe('m² na dom'),
   droga_od_boku: z.string().max(20).optional().describe('litery boków, np. „A,C”'),
+  w_granicy: z.string().max(20).optional().describe('litery boków, przy których plan pozwala budować w granicy'),
 };
 const schematParametrow = z.object(parametry);
 type Parametry = z.infer<typeof schematParametrow>;
+
+/** „A, c” → ['A', 'C']. */
+const litery = (s?: string): string[] | undefined => s?.toUpperCase().match(/[A-Z]{1,2}/g) ?? undefined;
 
 function ustalenia(p: Partial<Parametry>): Ustalenia {
   const u: Ustalenia = {
@@ -131,6 +135,7 @@ function ustalenia(p: Partial<Parametry>): Ustalenia {
     liniaZabudowy: p.linia_zabudowy,
     srodmiejska: p.srodmiejska,
     minDzialka: p.min_dzialka,
+    wGranicy: litery(p.w_granicy),
   };
   return Object.fromEntries(Object.entries(u).filter(([, v]) => v !== undefined));
 }
@@ -174,7 +179,7 @@ async function policzDla(t: A.Teren, p: Parametry): Promise<A.Analiza> {
         ...(p.srednie_mieszkanie ? { srednieMieszkanie: p.srednie_mieszkanie } : {}),
         ...(p.ile_domow ? { ileDomow: p.ile_domow } : {}),
       },
-      drogaOdBoku: p.droga_od_boku?.toUpperCase().match(/[A-Z]{1,2}/g) ?? undefined,
+      drogaOdBoku: litery(p.droga_od_boku),
     },
     zrodlo,
   );
@@ -248,11 +253,12 @@ export async function plikiRaportu(
   const t = a.teren;
   const podpis = T.zastrzezenie(o.stopkaAi);
   const odDaty = dataMiesiecyTemu(24);
-  const plan = await A.plan(t);
-  const [zagrozenia, transakcje, rysunek, widok] = await Promise.all([
-    A.zagrozenia(t, plan),
+  const czytaj = A.plan(t);
+  const [plan, zagrozenia, transakcje, rysunek, widok] = await Promise.all([
+    czytaj,
+    A.zagrozenia(t, czytaj),
     o.szacunekCeny ? sprobuj(transakcjeDoCeny(t, odDaty)) : null,
-    plan.mpzp.jest ? sprobuj(rysunekPlanu(t.dzialka, 1400)) : null,
+    czytaj.then((p) => (p.mpzp.jest ? sprobuj(rysunekPlanu(t.dzialka, 1400)) : null)),
     zasob('widok.html'),
   ]);
   const w = a.wynik.warianty[0];
@@ -316,8 +322,8 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
     },
     bezpiecznie(async (p: { dzialka: string }) => {
       const t = await znajdz(p.dzialka);
-      const plan = await A.plan(t);
-      const zag = await A.zagrozenia(t, plan);
+      const czytaj = A.plan(t);
+      const [plan, zag] = await Promise.all([czytaj, A.zagrozenia(t, czytaj)]);
       return tekst(
         T.opisDzialki(t),
         '',
@@ -481,8 +487,8 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
     },
     bezpiecznie(async (p: { dzialka: string; zakres?: Kategoria[] }) => {
       const t = await znajdz(p.dzialka);
-      const plan = await sprobuj(A.plan(t));
-      const zag = await A.zagrozenia(t, plan.ok ? plan.dane : null, p.zakres);
+      const zPlanem = !p.zakres || p.zakres.includes('grunty');
+      const zag = await A.zagrozenia(t, zPlanem ? A.plan(t) : null, p.zakres);
       return tekst(T.naglowekDzialki(t), T.opisZagrozen(zag, true), !p.zakres && T.nieSprawdzone());
     }),
   );

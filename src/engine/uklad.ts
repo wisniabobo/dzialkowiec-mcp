@@ -73,8 +73,9 @@ export interface OpcjePaskow {
   kotwica: 0 | 1;
   /** Plac manewrowy wzdłuż budynku i teren, w którym musi się zmieścić. */
   plac?: { strona: 1 | -1; glebokosc: number; obszar: Obszar };
-  /** Obszar dla ścian bez okien: szczyty mogą wejść w niego metr dalej niż elewacje z oknami. */
+  /** Obszar dla ścian bez okien: szczyty mogą wejść w niego dalej niż elewacje z oknami, o tyle metrów. */
   slepySzczyt?: Obszar;
+  wysuniecie?: number;
 }
 
 /** Równoległe budynki ustawione co `glebokosc + odstep`. */
@@ -92,7 +93,8 @@ export function paski(obszar: Obszar, o: OpcjePaskow): Skrzydlo[] {
       naPlac && o.plac ? przedzialyPasa(naPlac, placPrzed ? y - placPrzed : y + o.glebokosc, o.plac.glebokosc) : null;
     for (const [a0, c0] of wspolne(przedzialyPasa(q, y, o.glebokosc), pasPlacu)) {
       const s = dlaSlepych.find(([p, k]) => p <= a0 + 1e-6 && k >= c0 - 1e-6);
-      const [a, c] = s ? [Math.max(s[0], a0 - 1), Math.min(s[1], c0 + 1)] : [a0, c0];
+      const wys = o.wysuniecie ?? 1;
+      const [a, c] = s ? [Math.max(s[0], a0 - wys), Math.min(s[1], c0 + wys)] : [a0, c0];
       const dostepne = c - a;
       if (dostepne < o.minDlugosc) continue;
       // Domy mają stałą długość, więc liczymy, ile się mieści. Bloki dzielimy dopiero, gdy są za długie.

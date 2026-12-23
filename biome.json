@@ -6,7 +6,7 @@
     "useIgnoreFile": true
   },
   "files": {
-    "includes": ["src/**", "test/**", "scripts/**", "*.json", "*.ts", "!test/nagrania"]
+    "includes": ["src/**", "test/**", "scripts/**", "nauka/**", "*.json", "*.ts", "!test/nagrania"]
   },
   "formatter": {
     "indentStyle": "space",

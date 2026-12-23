@@ -70,8 +70,10 @@ function pierscienie(b) {
   return wynik;
 }
 
-const pole = (r) => Math.abs(r.reduce((s, [x, y], i) => s + x * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * y, 0)) / 2;
-const obwod = (r) => r.reduce((s, [x, y], i) => s + Math.hypot(r[(i + 1) % r.length][0] - x, r[(i + 1) % r.length][1] - y), 0);
+const pole = (r) =>
+  Math.abs(r.reduce((s, [x, y], i) => s + x * r[(i + 1) % r.length][1] - r[(i + 1) % r.length][0] * y, 0)) / 2;
+const obwod = (r) =>
+  r.reduce((s, [x, y], i) => s + Math.hypot(r[(i + 1) % r.length][0] - x, r[(i + 1) % r.length][1] - y), 0);
 
 /** Najmniejszy prostokąt opisany: próbujemy kierunków wszystkich boków. */
 function prostokat(r) {

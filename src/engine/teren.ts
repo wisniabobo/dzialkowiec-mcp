@@ -459,16 +459,21 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   const slonce = d.sloncePlacu.map((s) => ({ ...s, dx: s.dx * cs - s.dy * sn, dy: s.dx * sn + s.dy * cs }));
   const srodekZabudowy = srodekCiezkosci(budynki);
 
-  /** Prostokąt o danej powierzchni w dozwolonej masce; `koszt` rozstrzyga między miejscami. */
+  /**
+   * Prostokąt o danej powierzchni w dozwolonej masce; `koszt` rozstrzyga między miejscami.
+   * `najmniej` to szybkie oszacowanie kosztu od dołu: miejsc, które nie mogą już wygrać, nie liczymy.
+   */
   const postawProstokat = (
     m2: number,
     maska: Uint8Array,
     proporcje: number[],
     koszt: (r: Pierscien) => number,
     probki = 500,
+    najmniej: (r: Pierscien) => number = () => -Infinity,
   ): Pierscien | undefined => {
     const s = g.prefiks(maska);
     let naj: { r: Pierscien; k: number } | null = null;
+    const miejsca: { r: Pierscien; od: number }[] = [];
     for (const q of proporcje) {
       const w = pol(Math.sqrt(m2 * q));
       const h = Math.max(1, Math.ceil(m2 / (w * c) / c - 1e-6));
@@ -479,9 +484,14 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
       for (let i = 0; i < wolne.length; i += krok) {
         const [x, y] = wolne[i] as [number, number];
         const r = g.prostokat(x, y, w, h);
-        const k = koszt(r);
-        if (k < Infinity && (!naj || k < naj.k)) naj = { r, k };
+        miejsca.push({ r, od: najmniej(r) });
       }
+    }
+    miejsca.sort((p, q) => p.od - q.od);
+    for (const { r, od } of miejsca) {
+      if (naj && od >= naj.k) break;
+      const k = koszt(r);
+      if (k < Infinity && (!naj || k < naj.k)) naj = { r, k };
     }
     return naj?.r;
   };
@@ -501,6 +511,20 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
       odpady ? odsun([odpady], WT.ODPADY.odPlacuZabaw, false) : [],
     );
     const min = d.srodmiejska ? 1 : 2;
+    const pelneSlonce = slonce.length * ((slonce[1]?.godzina ?? 0) - (slonce[0]?.godzina ?? 0));
+    const daleko = (r: Pierscien) => {
+      const b = ramka(r);
+      return odleglosc({ x: b.minX, y: b.minY }, srodekZabudowy) * 0.1;
+    };
+    // Godziny słońca pamiętamy z dokładnością do metra, bo sąsiednie miejsca pytają o te same punkty.
+    const znane = new Map<string, number>();
+    const godziny = (x: number, y: number) => {
+      const p = { x: Math.round(x), y: Math.round(y) };
+      const klucz = `${p.x},${p.y}`;
+      const h = znane.get(klucz) ?? godzinySlonca(p, 0.1, null, przeszkody, slonce);
+      znane.set(klucz, h);
+      return h;
+    };
     plac = postawProstokat(
       m2,
       iloczyn(g.maska(strefa), zajete),
@@ -515,15 +539,15 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
           [0.8, 0.2],
           [0.2, 0.8],
         ] as const) {
-          const p = { x: b.minX + (b.maxX - b.minX) * u, y: b.minY + (b.maxY - b.minY) * v };
-          probki.push(godzinySlonca(p, 0.1, null, przeszkody, slonce));
+          probki.push(godziny(b.minX + (b.maxX - b.minX) * u, b.minY + (b.maxY - b.minY) * v));
           // Trzy zacienione punkty z pięciu przekreślają miejsce, reszty nie trzeba sprawdzać.
           if (probki.filter((h) => h < min).length >= 3) return Infinity;
         }
         const srednia = probki.reduce((x, y) => x + y, 0) / probki.length;
-        return -srednia * 4 + odleglosc({ x: b.minX, y: b.minY }, srodekZabudowy) * 0.1;
+        return -srednia * 4 + daleko(r);
       },
       160,
+      (r) => -pelneSlonce * 4 + daleko(r),
     );
     if (plac) {
       zaznacz(zajete, plac, 0, 1);

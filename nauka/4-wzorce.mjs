@@ -5,14 +5,27 @@
  *
  *   node nauka/4-wzorce.mjs <katalog-danych>
  */
-import { createReadStream, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, writeFileSync } from 'node:fs';
+import {
+  createReadStream,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 import { createInflateRaw, gunzipSync } from 'node:zlib';
 import { NAZWY_WOJEWODZTW } from './wspolne.mjs';
 
 const DANE = process.argv[2] ?? 'dane-nauka';
 const wiersze = (plik) =>
-  gunzipSync(readFileSync(plik)).toString('utf8').split('\n').filter(Boolean).map((l) => l.split('\t'));
+  gunzipSync(readFileSync(plik))
+    .toString('utf8')
+    .split('\n')
+    .filter(Boolean)
+    .map((l) => l.split('\t'));
 const kwantyl = (v, p) => {
   if (!v.length) return null;
   const s = [...v].sort((a, b) => a - b);
@@ -26,7 +39,9 @@ const srednia = (v) => v.reduce((a, b) => a + b, 0) / v.length;
 
 // ---------- budynki i lokale ----------
 const NR_LOKALU = /^(.*_BUD)\.([A-Za-z]?)(\d+)([A-Za-z]?)_LOK$/;
-const powiaty = readdirSync(join(DANE, 'lokale')).filter((f) => f.endsWith('.gz')).map((f) => f.slice(0, 4));
+const powiaty = readdirSync(join(DANE, 'lokale'))
+  .filter((f) => f.endsWith('.gz'))
+  .map((f) => f.slice(0, 4));
 const licznik = { transakcje: 0, budynkiSprzedane: 0, budynki: 0, budynkiZLokalami: 0 };
 const probka = [];
 const mieszkania = {};
@@ -36,7 +51,12 @@ const domy = [];
 const domyZPowierzchnia = [];
 const powDomow = {};
 const uzytkowe = { biurowa: [], handlowa: [], magazynowa: [] };
-const RODZAJ_UZYTKOWY = { biurowy: 'biurowa', handlowoUslugowy: 'handlowa', przemyslowy: 'magazynowa', zbiornikiSilosyMagazyny: 'magazynowa' };
+const RODZAJ_UZYTKOWY = {
+  biurowy: 'biurowa',
+  handlowoUslugowy: 'handlowa',
+  przemyslowy: 'magazynowa',
+  zbiornikiSilosyMagazyny: 'magazynowa',
+};
 /** Powierzchnia użytkowa budynku z transakcji; gdy sprzedano go kilka razy, mediana. */
 const powierzchnie = (katalog, p) => {
   const plik = join(DANE, katalog, `${p}.tsv.gz`);
@@ -80,11 +100,13 @@ for (const p of powiaty) {
   for (const [id, k, , rodzaj, pzT, obwT, szerT, dlT, wypT] of wiersze(plikBudynkow)) {
     licznik.budynki++;
     const [n, pz, obwod, szer, dl, wyp] = [k, pzT, obwT, szerT, dlT, wypT].map(Number);
-    if (/^(magazyn|produkcyjny|budynek magazynowy)/.test(rodzaj) && pz >= 1000 && wyp > 0.7) niemieszkalne.hala.push([szer, dl, n]);
+    if (/^(magazyn|produkcyjny|budynek magazynowy)/.test(rodzaj) && pz >= 1000 && wyp > 0.7)
+      niemieszkalne.hala.push([szer, dl, n]);
     if (/siedziba firmy/.test(rodzaj) && pz >= 300 && n >= 3 && wyp > 0.6) niemieszkalne.biuro.push([szer, dl, n]);
     if (/^(dom towarowy|obiekt handlowo|supermarket|hipermarket)/.test(rodzaj) && pz >= 400 && n <= 2 && wyp > 0.7)
       niemieszkalne.sklep.push([szer, dl, n]);
-    if (rodzaj === 'budynek jednorodzinny' && n >= 1 && n <= 3 && pz >= 50 && pz <= 400 && domy.length < 2e6) domy.push([pz, szer, dl]);
+    if (rodzaj === 'budynek jednorodzinny' && n >= 1 && n <= 3 && pz >= 50 && pz <= 400 && domy.length < 2e6)
+      domy.push([pz, szer, dl]);
 
     const dom = rodzaj === 'budynek jednorodzinny' && n >= 1 && n <= 3 && pz >= 50 ? zDomow.get(id) : undefined;
     if (dom) {
@@ -125,7 +147,8 @@ for (const p of powiaty) {
       lokali: wszystkich,
       lokale: srednia(w.map((x) => x.m)) * wszystkich,
       mieszkaniowy: w.filter((x) => x.mieszkalny).reduce((s, x) => s + x.m, 0) / w.reduce((s, x) => s + x.m, 0),
-      kondygnacje: opisane === w.length && kondygnacje.slice(1).filter(Boolean).length >= n - 1 ? kondygnacje.slice(1) : null,
+      kondygnacje:
+        opisane === w.length && kondygnacje.slice(1).filter(Boolean).length >= n - 1 ? kondygnacje.slice(1) : null,
     });
   }
 }
@@ -147,7 +170,12 @@ for (const w of probka) {
   if (w.n > 2) g.typowe.push(kwantyl(k.slice(1, -1), 0.5));
 }
 const zProfilem = probka.filter((w) => w.kondygnacje);
-const typowe = zProfilem.map((w) => kwantyl(w.kondygnacje.slice(1, -1).map((v) => v / w.pz), 0.5));
+const typowe = zProfilem.map((w) =>
+  kwantyl(
+    w.kondygnacje.slice(1, -1).map((v) => v / w.pz),
+    0.5,
+  ),
+);
 
 // ---------- pozwolenia ----------
 /** Czyta CSV z archiwum ZIP strumieniowo; pola mogą mieć w cudzysłowie średniki i znaki końca wiersza. */
@@ -223,7 +251,9 @@ await Promise.all(
       const dni = (Date.parse(wydano) - Date.parse((r[k.data_wplywu_wniosku] ?? '').slice(0, 10))) / 86_400_000;
       if (!(dni >= 0 && dni < 1500)) continue;
       // Duże miasta nie wypełniają kodu TERC, ale podają jednostkę ewidencyjną („126105_9”).
-      const powiat = ((r[k.terc] ?? '').trim().padStart(7, '0') || '0').slice(0, 4).replace('0000', '') || (r[k.jednosta_numer_ew] ?? '').slice(0, 4);
+      const powiat =
+        ((r[k.terc] ?? '').trim().padStart(7, '0') || '0').slice(0, 4).replace('0000', '') ||
+        (r[k.jednosta_numer_ew] ?? '').slice(0, 4);
       if (!/^\d{4}$/.test(powiat)) continue;
       (czasy[rodzaj][powiat] ??= []).push(dni);
     }
@@ -231,7 +261,8 @@ await Promise.all(
 );
 const opisCzasu = (c) => {
   const powiaty = {};
-  for (const [p, v] of Object.entries(c)) if (v.length >= 12) powiaty[p] = [v.length, Math.round(kwantyl(v, 0.5)), Math.round(kwantyl(v, 0.75))];
+  for (const [p, v] of Object.entries(c))
+    if (v.length >= 12) powiaty[p] = [v.length, Math.round(kwantyl(v, 0.5)), Math.round(kwantyl(v, 0.75))];
   const v = Object.values(c).flat();
   return { kraj: [v.length, Math.round(kwantyl(v, 0.5)), Math.round(kwantyl(v, 0.75))], powiaty };
 };
@@ -258,31 +289,69 @@ const wynik = {
       ['3', '4', '5', '6', '7-8', '9-10', '11+'].flatMap((g) => {
         const x = wgKondygnacji[g];
         return x
-          ? [[g, { budynkow: x.sprawnosc.length, sprawnosc: piatka(x.sprawnosc), parter: zaokr(kwantyl(x.parter, 0.5)), typowe: zaokr(kwantyl(x.typowe, 0.5)), ostatnia: zaokr(kwantyl(x.ostatnia, 0.5)) }]]
+          ? [
+              [
+                g,
+                {
+                  budynkow: x.sprawnosc.length,
+                  sprawnosc: piatka(x.sprawnosc),
+                  parter: zaokr(kwantyl(x.parter, 0.5)),
+                  typowe: zaokr(kwantyl(x.typowe, 0.5)),
+                  ostatnia: zaokr(kwantyl(x.ostatnia, 0.5)),
+                },
+              ],
+            ]
           : [];
       }),
     ),
     trakt: piatka(probka.map(trakt), 1),
-    dlugosc: piatka(probka.map((w) => w.pz / trakt(w)), 1),
-    rzut: piatka(probka.map((w) => w.pz), 0),
+    dlugosc: piatka(
+      probka.map((w) => w.pz / trakt(w)),
+      1,
+    ),
+    rzut: piatka(
+      probka.map((w) => w.pz),
+      0,
+    ),
   },
   mieszkanie: {
     srednia: zaokr(srednia(wszystkieNowe), 1),
     kwantyle: piatka(wszystkieNowe, 1),
     /** Udział mieszkań do 30, 40, 50, 60, 75 m² i większych. */
-    klasy: [...KLASY, Infinity].map((g, i) => zaokr(wszystkieNowe.filter((m) => m <= g && m > (KLASY[i - 1] ?? 0)).length / wszystkieNowe.length)),
+    klasy: [...KLASY, Infinity].map((g, i) =>
+      zaokr(wszystkieNowe.filter((m) => m <= g && m > (KLASY[i - 1] ?? 0)).length / wszystkieNowe.length),
+    ),
     /** powiat: [liczba, średnia, 25%, mediana, 75%] */
     powiaty: mieszkania,
   },
   dom: {
-    rzut: piatka(domy.map((d) => d[0]), 0),
-    szerokosc: piatka(domy.map((d) => d[1]), 1),
-    dlugosc: piatka(domy.map((d) => d[2]), 1),
+    rzut: piatka(
+      domy.map((d) => d[0]),
+      0,
+    ),
+    szerokosc: piatka(
+      domy.map((d) => d[1]),
+      1,
+    ),
+    dlugosc: piatka(
+      domy.map((d) => d[2]),
+      1,
+    ),
     zPowierzchnia: domyZPowierzchnia.length,
     /** Powierzchnia użytkowa / (rzut × kondygnacje) w domach piętrowych sprzedanych od 2019 r. */
     sprawnosc: piatka(nowePietrowe.map((d) => d.m2 / (d.pz * d.n))),
     /** Powierzchnia użytkowa nowych domów [m²]. */
-    nowe: { sztuk: noweDomy.length, powierzchnia: piatka(noweDomy.map((d) => d.m2), 0), rzut: piatka(noweDomy.map((d) => d.pz), 0) },
+    nowe: {
+      sztuk: noweDomy.length,
+      powierzchnia: piatka(
+        noweDomy.map((d) => d.m2),
+        0,
+      ),
+      rzut: piatka(
+        noweDomy.map((d) => d.pz),
+        0,
+      ),
+    },
     powiaty: Object.fromEntries(
       Object.entries(powDomow)
         .filter(([, v]) => v.length >= 40)
@@ -290,10 +359,46 @@ const wynik = {
     ),
   },
   /** Powierzchnia użytkowa / (rzut × kondygnacje) budynków użytkowych. */
-  uzytkowe: Object.fromEntries(Object.entries(uzytkowe).map(([k, v]) => [k, { sztuk: v.length, sprawnosc: piatka(v) }])),
-  hala: { sztuk: niemieszkalne.hala.length, szerokosc: piatka(niemieszkalne.hala.map((d) => d[0]), 0), dlugosc: piatka(niemieszkalne.hala.map((d) => d[1]), 0) },
-  biuro: { sztuk: niemieszkalne.biuro.length, szerokosc: piatka(niemieszkalne.biuro.map((d) => d[0]), 1), dlugosc: piatka(niemieszkalne.biuro.map((d) => d[1]), 0), kondygnacje: piatka(niemieszkalne.biuro.map((d) => d[2]), 0) },
-  sklep: { sztuk: niemieszkalne.sklep.length, szerokosc: piatka(niemieszkalne.sklep.map((d) => d[0]), 0), dlugosc: piatka(niemieszkalne.sklep.map((d) => d[1]), 0) },
+  uzytkowe: Object.fromEntries(
+    Object.entries(uzytkowe).map(([k, v]) => [k, { sztuk: v.length, sprawnosc: piatka(v) }]),
+  ),
+  hala: {
+    sztuk: niemieszkalne.hala.length,
+    szerokosc: piatka(
+      niemieszkalne.hala.map((d) => d[0]),
+      0,
+    ),
+    dlugosc: piatka(
+      niemieszkalne.hala.map((d) => d[1]),
+      0,
+    ),
+  },
+  biuro: {
+    sztuk: niemieszkalne.biuro.length,
+    szerokosc: piatka(
+      niemieszkalne.biuro.map((d) => d[0]),
+      1,
+    ),
+    dlugosc: piatka(
+      niemieszkalne.biuro.map((d) => d[1]),
+      0,
+    ),
+    kondygnacje: piatka(
+      niemieszkalne.biuro.map((d) => d[2]),
+      0,
+    ),
+  },
+  sklep: {
+    sztuk: niemieszkalne.sklep.length,
+    szerokosc: piatka(
+      niemieszkalne.sklep.map((d) => d[0]),
+      0,
+    ),
+    dlugosc: piatka(
+      niemieszkalne.sklep.map((d) => d[1]),
+      0,
+    ),
+  },
   /** Dni od wniosku do decyzji w ostatnich 3 latach: [liczba decyzji, mediana, 75%]. */
   pozwolenie: { blok: opisCzasu(czasy.blok), dom: opisCzasu(czasy.dom) },
 };
@@ -304,28 +409,43 @@ mkdirSync(new URL('../test/dane/', import.meta.url), { recursive: true });
 const co = Math.max(1, Math.floor(zProfilem.length / 3000));
 writeFileSync(
   new URL('../test/dane/budynki.csv', import.meta.url),
-  ['kondygnacje;rzut;obwod;lokali;powierzchnia_lokali;rok']
+  `${['kondygnacje;rzut;obwod;lokali;powierzchnia_lokali;rok']
     .concat(
       zProfilem
         .filter((_, i) => i % co === 0)
         .slice(0, 3000)
         .map((w) => [w.n, Math.round(w.pz), Math.round(w.obwod), w.lokali, Math.round(w.lokale), w.rok].join(';')),
     )
-    .join('\n') + '\n',
+    .join('\n')}\n`,
 );
 const coDom = Math.max(1, Math.floor(nowePietrowe.length / 2000));
 writeFileSync(
   new URL('../test/dane/domy.csv', import.meta.url),
-  ['kondygnacje;rzut;obwod;powierzchnia;rok']
+  `${['kondygnacje;rzut;obwod;powierzchnia;rok']
     .concat(
       nowePietrowe
         .filter((_, i) => i % coDom === 0)
         .slice(0, 2000)
         .map((d) => [d.n, Math.round(d.pz), Math.round(d.obwod), Math.round(d.m2), d.rok].join(';')),
     )
-    .join('\n') + '\n',
+    .join('\n')}\n`,
 );
 const { pozwolenie, mieszkanie, ...skrot } = wynik;
 console.log(JSON.stringify(skrot, null, 1));
-console.log('mieszkanie', mieszkanie.srednia, mieszkanie.kwantyle, mieszkanie.klasy, 'powiatów', Object.keys(mieszkanie.powiaty).length);
-console.log('pozwolenie', pozwolenie.blok.kraj, pozwolenie.dom.kraj, 'powiatów', Object.keys(pozwolenie.blok.powiaty).length, 'rekordów', rekordowPozwolen);
+console.log(
+  'mieszkanie',
+  mieszkanie.srednia,
+  mieszkanie.kwantyle,
+  mieszkanie.klasy,
+  'powiatów',
+  Object.keys(mieszkanie.powiaty).length,
+);
+console.log(
+  'pozwolenie',
+  pozwolenie.blok.kraj,
+  pozwolenie.dom.kraj,
+  'powiatów',
+  Object.keys(pozwolenie.blok.powiaty).length,
+  'rekordów',
+  rekordowPozwolen,
+);

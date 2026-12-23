@@ -303,14 +303,21 @@ function czescTerenu(t: Teren, d: Dzialka): Teren {
 
 export const plan = (t: Teren): Promise<StanPlanistyczny> => stanPlanistyczny(t.dzialka);
 
-export const zagrozenia = (t: Teren, p: StanPlanistyczny | null, zakres?: Kategoria[]): Promise<Zagrozenie[]> =>
+/** Sprawdzenia ruszają od razu, równolegle z zapytaniem o plan. */
+export const zagrozenia = (
+  t: Teren,
+  p: StanPlanistyczny | null | Promise<StanPlanistyczny | null>,
+  zakres?: Kategoria[],
+): Promise<Zagrozenie[]> =>
   sprawdzZagrozenia(
     {
       dzialka: t.dzialka,
       ewidencja: t.ewidencja,
       osm: t.osm,
-      mpzp: p?.mpzp.jest ?? null,
-      ouz: !!p?.pog?.ouz,
+      planowanie: Promise.resolve(p)
+        .catch(() => null)
+        .then((s) => ({ mpzp: s?.mpzp.jest ?? null, ouz: !!s?.pog?.ouz })),
+
       miasto: t.miasto,
     },
     zakres,
