@@ -19,7 +19,7 @@ cp package.json "$PACZKA/"
 for f in dzialkowiec.service nginx.conf; do sed "s/DOMENA/$DOMENA/g" "wdrozenie/$f" > "$PACZKA/$f"; done
 
 "${SSH[@]}" "$CEL" "mkdir -p /opt/dzialkowiec/wydania/$NR"
-tar -C "$PACZKA" -czf - . | "${SSH[@]}" "$CEL" "tar -C /opt/dzialkowiec/wydania/$NR --no-same-owner -xzf -"
+COPYFILE_DISABLE=1 tar -C "$PACZKA" --no-xattrs -czf - . | "${SSH[@]}" "$CEL" "tar -C /opt/dzialkowiec/wydania/$NR --no-same-owner -xzf -"
 "${SSH[@]}" "$CEL" NR="$NR" DOMENA="$DOMENA" bash -s <<'ZDALNIE'
 set -euo pipefail
 W=/opt/dzialkowiec/wydania/$NR

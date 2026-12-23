@@ -16,7 +16,7 @@ Zapytaj w Claude, ChatGPT albo Gemini. Odpowiedź przychodzi z planem, zagrożen
 Działkowiec to darmowy serwer MCP z otwartym kodem. Podajesz numer polskiej działki, a asystent:
 
 - **sprawdza, czy wolno budować**: plan miejscowy i ogólny, warunki zabudowy, dojazd, zapisy uchwały dla tego jednego terenu,
-- **ostrzega przed tym, co boli po zakupie**: powódź, osuwiska, sieci na działce, linie energetyczne, ochrona przyrody, zabytki, las i osiem innych rzeczy,
+- **ostrzega przed tym, co boli po zakupie**: powódź, osuwiska, sieci na działce, linie energetyczne, ochrona przyrody, zabytki, las i dziewięć innych rzeczy,
 - **sam układa budynek**: bloki, szeregi, bliźniaki, domy, biura, sklepy i hale, w zgodzie z warunkami technicznymi z 2026 r.,
 - **liczy PUM**, mieszkania, parking, zieleń i słońce w oknach, a w osobnym wariancie pokazuje, ile da się legalnie upchnąć,
 - **oddaje gotowe pliki**: raport PDF, rysunek CAD (DXF), IFC, model 3D,
@@ -79,7 +79,7 @@ Nie ma kont, kluczy ani opłat. Płacisz najwyżej za swojego asystenta.
 | `czytaj_uchwale` | zapisy uchwały dla jednego terenu i zasady parkowania |
 | `policz_chlonnosc` | warianty zabudowy, PUM, kontrola przepisów, widok 3D i CAD w rozmowie |
 | `sprawdz_projekt` | te same reguły dla projektu z pliku DXF |
-| `sprawdz_zagrozenia` | 15 kategorii: fakt, skutek dla budowy, co zrobić, źródło |
+| `sprawdz_zagrozenia` | 16 kategorii: fakt, skutek dla budowy, co zrobić, źródło |
 | `transakcje_w_okolicy` | ceny z aktów notarialnych; na prośbę bardzo orientacyjny przedział |
 | `przygotuj_raport` | PDF z planem w skali, model 3D, DXF, IFC, GLB, GeoJSON, CSV |
 
@@ -108,6 +108,6 @@ Licencja [MIT](LICENSE). Dane, kroje i biblioteki: [NOTICE.md](NOTICE.md).
 
 ## In English
 
-Działkowiec is a free, open-source MCP server that answers one question: *what can be built on this plot of land in Poland?* It works inside Claude, ChatGPT and Gemini. Given a parcel ID, it reads the zoning plan, checks 15 kinds of hazards in public registers, lays out buildings that comply with the 2026 Polish building code, computes usable floor area, parking and sunlight, and shows the result in 3D. It exports PDF, DXF, IFC and GLB, and checks an architect's DXF against the same rules.
+Działkowiec is a free, open-source MCP server that answers one question: *what can be built on this plot of land in Poland?* It works inside Claude, ChatGPT and Gemini. Given a parcel ID, it reads the zoning plan, checks 16 kinds of hazards in public registers, lays out buildings that comply with the 2026 Polish building code, computes usable floor area, parking and sunlight, and shows the result in 3D. It exports PDF, DXF, IFC and GLB, and checks an architect's DXF against the same rules.
 
 We compared it with 163 real apartment buildings: the typical difference in usable area is 9.8%, and [every result is published](nauka/porownanie.csv). The data covers Poland only. Tool output is in Polish; your assistant can answer in any language.

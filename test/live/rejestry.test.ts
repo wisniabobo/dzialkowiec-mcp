@@ -45,7 +45,7 @@ describe('plan i uchwała', () => {
 });
 
 describe('zagrożenia', () => {
-  it('co najmniej 12 z 15 sprawdzeń daje odpowiedź', async () => {
+  it('co najmniej 13 z 16 sprawdzeń daje odpowiedź', async () => {
     const t = await teren('141201_1.0001.6509');
     const z = await zagrozenia(t, plan(t));
     expect(z).toHaveLength(Object.keys(KATEGORIE).length);

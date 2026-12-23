@@ -1,3 +1,4 @@
+import './dopelnienia.js';
 import { PNG } from 'pngjs';
 import { extractImages, getDocumentProxy } from 'unpdf';
 

@@ -48,7 +48,7 @@ export function adresZRejestru(dziennik: string, numer: string): string | undefi
 export function czyProjekt(tekst: string): boolean {
   const p = tekst.slice(0, 3000).replace(/\s+/g, ' ');
   const zarzadzenie = p.search(/zarządzenie\s+nr/i);
-  const numer = p.search(/uchwał\p{L}*\s+nr\s+[IVXLCDM\d]+\s*[/.-]\s*[\dA-Z]/iu);
+  const numer = p.search(/uchwał\p{L}*[^\p{L}\d]{1,12}nr\s+[IVXLCDM\d]+\s*[/.-]\s*[\dA-Z]/iu);
   if (numer >= 0 && (zarzadzenie < 0 || numer < zarzadzenie)) return false;
   return /projekt\p{L}*\s+(uchwał|miejscowego planu|planu miejscowego|ustaleń|zmiany)|pod obrady|do [^.]{0,40}wyłożenia|autopoprawk/iu.test(
     p,

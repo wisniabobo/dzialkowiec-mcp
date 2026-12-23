@@ -162,6 +162,16 @@ async function odczytaj(symbol: string | undefined, uchwaly: A.ZrodloUchwaly[]):
     opis,
     ...reszta,
   });
+  // Obowiązujący tekst mógł być właśnie w pliku, którego nie udało się pobrać: to trzeba powiedzieć wprost.
+  const zly = n?.pominiete[0];
+  if (zly && !n?.skan)
+    return brak(
+      'blad',
+      `Nie udało się pobrać uchwały (${zly.powod.replace(/^Uchwała: /, '')}). Otwórz ją i przepisz limity ręcznie.`,
+      {
+        url: zly.url,
+      },
+    );
   if (n?.u.projekt)
     return brak(
       'projekt',

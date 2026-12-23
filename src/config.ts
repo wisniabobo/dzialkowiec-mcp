@@ -11,7 +11,7 @@ export const KONFIG = {
   userAgent: process.env.DZIALKOWIEC_USER_AGENT || 'mcp-server/1.0',
   limitCzasu: liczba('DZIALKOWIEC_TIMEOUT_MS', 12_000),
   /** Największa uchwała albo rysunek DXF, jaki pobieramy z sieci [MB]. */
-  maksPlikMb: liczba('DZIALKOWIEC_MAKS_PLIK_MB', 60),
+  maksPlikMb: liczba('DZIALKOWIEC_MAKS_PLIK_MB', 100),
   /** Katalog z tekstami przeczytanych uchwał. Bez wartości: katalog tymczasowy systemu, pusta: bez pamięci na dysku. */
   pamiec: process.env.DZIALKOWIEC_PAMIEC,
   /** Serwery Overpass, od pierwszego. Kolejny jest pytany dopiero, gdy poprzedni zawiedzie. */

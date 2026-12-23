@@ -1,3 +1,4 @@
+import './dopelnienia.js';
 import { extractText, getDocumentProxy } from 'unpdf';
 import { adresyDziennika, czyProjekt } from './dzienniki.js';
 import { BladZrodla, sprobuj } from './http.js';

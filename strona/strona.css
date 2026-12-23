@@ -717,6 +717,18 @@ pre button {
 #bramka p {
   max-width: 36em;
 }
+#bramka .guzik {
+  margin-top: 8px;
+}
+.alarm {
+  background: var(--czerwien);
+  color: var(--papier);
+  padding: 12px 16px;
+  margin: 0 0 18px;
+}
+.alarm a {
+  color: inherit;
+}
 .zamkniety iframe,
 .zamkniety #liczenie {
   display: none;

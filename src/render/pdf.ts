@@ -95,8 +95,17 @@ function streszczenie(s: Arkusze, d: DanePdf): void {
     kolor: SZARY,
     po: 8,
   });
+  const fakty = najwazniejsze(d);
   if (w) {
-    const h = s.svg(aksonometria(scena, 0, { szerokosc: 1000 }), POLE.x, POLE.w);
+    // Obraz dostaje tyle miejsca, ile zostaje po tekście: streszczenie ma się zmieścić na jednej stronie.
+    const tresc = d.wniosek
+      ? d.wniosek.split(/\n+/).reduce((h, x) => h + s.wysokosc(x, { szer: POLE.w, r: 10.6 }) + 5, 0)
+      : fakty.reduce((h, [, v]) => h + s.wysokosc(v, { szer: (POLE.w * 100) / 126 - 12, r: 9.8 }) + 10, 0);
+    const wolne = Math.max(190, POLE.dol - s.y - tresc - 138);
+    const obraz = aksonometria(scena, 0, { szerokosc: 1000 });
+    const [, W = 1, H = 1] = (obraz.match(/viewBox="0 0 ([\d.]+) ([\d.]+)"/) ?? []).map(Number);
+    const szer = Math.min(POLE.w, (wolne * W) / H);
+    const h = s.svg(obraz, POLE.x + (POLE.w - szer) / 2, szer);
     s.y += h + 6;
     s.kafle(kafleWariantu(a, w));
   }
@@ -107,7 +116,7 @@ function streszczenie(s: Arkusze, d: DanePdf): void {
     s.naglowek('Najważniejsze');
     s.tabela(
       [{ szer: 26, kroj: 'polgruby' }, { szer: 100 }],
-      najwazniejsze(d).map(([k, v]) => [k, v]),
+      fakty.map(([k, v]) => [k, v]),
       undefined,
       9.8,
     );
@@ -396,23 +405,26 @@ function zagrozenia(s: Arkusze, d: DanePdf): void {
 function przedZakupem(s: Arkusze, d: DanePdf): void {
   s.nowy('Przed zakupem');
   s.tytul('Zanim podpiszesz umowę');
-  const punkty = [
+  const lista = (punkty: string[]) => {
+    for (const p of punkty) {
+      const t = bezWiszacych(p);
+      const o = { szer: POLE.w - 20, r: 9.8 };
+      const h = s.wysokosc(t, o);
+      s.miejsce(h + 6);
+      s.doc
+        .rect(POLE.x, s.y + 1.5, 8.5, 8.5)
+        .lineWidth(0.9)
+        .strokeColor(TUSZ, 1)
+        .stroke();
+      s.tekst(p, { ...o, x: POLE.x + 20, po: 6 });
+    }
+  };
+  lista([
     ...d.zagrozenia.filter((z) => z.poziom !== 'ok' && z.zrob).map((z) => `${z.nazwa}: ${z.zrob}`),
-    ...POZA_ZASIEGIEM.map((x) => `Sprawdź samodzielnie, bo nie ma tego w rejestrach online: ${x}`),
     'W umowie przedwstępnej zapisz warunek: uzyskanie decyzji lub zaświadczenia, od którego zależy budowa',
-  ];
-  for (const p of punkty) {
-    const t = bezWiszacych(p);
-    const o = { szer: POLE.w - 20, r: 9.8 };
-    const h = s.wysokosc(t, o);
-    s.miejsce(h + 6);
-    s.doc
-      .rect(POLE.x, s.y + 1.5, 8.5, 8.5)
-      .lineWidth(0.9)
-      .strokeColor(TUSZ, 1)
-      .stroke();
-    s.tekst(p, { ...o, x: POLE.x + 20, po: 6 });
-  }
+  ]);
+  s.naglowek('Tego nie ma w rejestrach online, więc sprawdź osobno');
+  lista(POZA_ZASIEGIEM.map((x) => x.charAt(0).toUpperCase() + x.slice(1)));
   if (d.transakcje) cena(s, d, d.transakcje);
 }
 

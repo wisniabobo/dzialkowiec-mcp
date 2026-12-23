@@ -1,6 +1,7 @@
 import type { Dzialka } from '../geo/dzialka.js';
 import { type Obszar, type Punkt, ramkaObszaru } from '../geo/geometria.js';
 import { przepis } from '../law/zrodla.js';
+import { type NaMapie, naBdot, type WarstwaBdot, ZRODLO_BDOT } from './bdot.js';
 import { type Ewidencja, rozlozUzytek, UZYTKI } from './egib.js';
 import { adres, GODZINA, json, sprobuj } from './http.js';
 import { atrybutyGeoserver, zapytajPunkt } from './ogc.js';
@@ -26,6 +27,7 @@ export const KATEGORIE = {
   halas: 'Hałas: drogi i kolej',
   cmentarz: 'Cmentarz',
   las: 'Las i odległość pożarowa',
+  woda: 'Woda na działce',
   spadek: 'Ukształtowanie terenu',
   rozbiorka: 'Istniejąca zabudowa',
 } as const;
@@ -109,6 +111,13 @@ async function identyfikuj(usluga: string, warstwy: string, d: Dzialka, toleranc
   return wynik.results ?? [];
 }
 const zaokr1 = (v: number) => Math.round(v * 10) / 10;
+
+/** Druga, urzędowa mapa obok OpenStreetMap. `undefined`, gdy nie odpowiedziała: to co innego niż „nic tu nie ma”. */
+const zUrzedu = async (d: Dzialka, co: WarstwaBdot): Promise<NaMapie | undefined> => {
+  const r = await sprobuj(naBdot(d, co));
+  return r.ok ? r.dane : undefined;
+};
+const MILCZY = 'mapy nie odpowiedziały';
 
 const SPRAWDZENIA: Record<Kategoria, Sprawdzenie> = {
   async powodz({ dzialka: d }) {
@@ -392,29 +401,37 @@ const SPRAWDZENIA: Record<Kategoria, Sprawdzenie> = {
     };
   },
 
-  async energetyka({ osm }) {
-    const zrodlo = 'OpenStreetMap';
-    if (!osm?.blisko) return { poziom: 'brak danych', fakt: 'mapa nie odpowiedziała', zrodlo };
-    const linie = osm.linie.filter((l) => l.rodzaj === 'linia energetyczna');
-    const naj = linie[0];
-    if (!naj) return { poziom: 'ok', fakt: 'brak linii napowietrznych do 150 m', zrodlo };
+  async energetyka({ dzialka: d, osm }) {
+    // Zawsze dwie mapy: w OpenStreetMap często brakuje linii średniego napięcia.
+    const urzad = await zUrzedu(d, 'energetyka');
+    const zrodlo = [osm?.blisko && 'OpenStreetMap', urzad && ZRODLO_BDOT].filter(Boolean).join(', ') || ZRODLO_BDOT;
+    if (!osm?.blisko && !urzad) return { poziom: 'brak danych', fakt: MILCZY, zrodlo };
+    const l = osm?.linie.find((x) => x.rodzaj === 'linia energetyczna');
+    const zMapy = urzad?.odleglosc ?? null;
+    if (!l && zMapy === null) return { poziom: 'ok', fakt: 'brak linii napowietrznych do 150 m', zrodlo };
+    const odl = Math.min(l?.odleglosc ?? Infinity, zMapy ?? Infinity);
+    const nazwa = l && l.odleglosc <= odl + 10 ? l.nazwa : 'linia elektroenergetyczna średniego lub wyższego napięcia';
     return {
-      poziom: naj.odleglosc < 1 ? 'stop' : naj.odleglosc < 40 ? 'uwaga' : 'ok',
-      fakt: `${naj.nazwa} ${naj.odleglosc < 1 ? 'nad działką' : `${m(naj.odleglosc)} od granicy`}`,
+      poziom: odl < 1 ? 'stop' : odl < 40 ? 'uwaga' : 'ok',
+      fakt: `${nazwa} ${odl < 1 ? 'nad działką' : `${m(odl)} od granicy`}`,
       skutek:
-        naj.odleglosc < 40
-          ? 'pas technologiczny linii wyklucza lub ogranicza zabudowę (szerokość ustala operator)'
-          : undefined,
-      zrob: naj.odleglosc < 40 ? 'zapytaj operatora o szerokość pasa i możliwość skablowania' : undefined,
+        odl < 40 ? 'pas technologiczny linii wyklucza lub ogranicza zabudowę (szerokość ustala operator)' : undefined,
+      zrob: odl < 40 ? 'zapytaj operatora o szerokość pasa i możliwość skablowania' : undefined,
       zrodlo,
     };
   },
 
-  async halas({ osm }) {
-    const zrodlo = 'OpenStreetMap';
-    if (!osm?.daleko) return { poziom: 'brak danych', fakt: 'mapa nie odpowiedziała', zrodlo };
-    const kolej = osm.linie.find((l) => l.rodzaj === 'kolej');
-    const droga = osm.linie.find((l) => l.rodzaj === 'droga ruchliwa');
+  async halas({ dzialka: d, osm }) {
+    const zOsm = !!osm?.daleko;
+    const [torU, drogaU] = zOsm ? [] : await Promise.all([zUrzedu(d, 'kolej'), zUrzedu(d, 'droga')]);
+    const zrodlo = zOsm ? 'OpenStreetMap' : ZRODLO_BDOT;
+    if (!zOsm && !torU && !drogaU) return { poziom: 'brak danych', fakt: MILCZY, zrodlo };
+    const zMapy = (x: NaMapie | undefined, nazwa: string) =>
+      x && x.odleglosc !== null ? { odleglosc: x.odleglosc, nazwa } : undefined;
+    const kolej = osm?.linie.find((l) => l.rodzaj === 'kolej') ?? zMapy(torU, 'linia kolejowa');
+    const droga =
+      osm?.linie.find((l) => l.rodzaj === 'droga ruchliwa') ??
+      zMapy(drogaU, 'droga główna, ekspresowa albo autostrada');
     const fakty = [
       kolej && `linia kolejowa ${m(kolej.odleglosc)}`,
       droga && `${droga.nazwa} ${m(droga.odleglosc)}`,
@@ -438,47 +455,77 @@ const SPRAWDZENIA: Record<Kategoria, Sprawdzenie> = {
     return { poziom: 'ok', fakt: fakty.length ? fakty.join('; ') : 'brak kolei i głównych dróg do 300 m', zrodlo };
   },
 
-  async cmentarz({ osm }) {
-    const zrodlo = 'OpenStreetMap';
-    if (!osm?.daleko) return { poziom: 'brak danych', fakt: 'mapa nie odpowiedziała', zrodlo };
-    const c = osm.obszary.find((o) => o.rodzaj === 'cmentarz');
-    if (!c) return { poziom: 'ok', fakt: 'brak cmentarza do 200 m', zrodlo };
+  async cmentarz({ dzialka: d, osm }) {
+    // Pomyłka kosztuje tu cały budynek, więc przy ciszy w OpenStreetMap pytamy jeszcze mapę urzędową.
+    const zOsm = osm?.obszary.find((o) => o.rodzaj === 'cmentarz')?.odleglosc;
+    const urzad = zOsm === undefined ? await zUrzedu(d, 'cmentarz') : undefined;
+    const zrodlo = [osm?.daleko && 'OpenStreetMap', urzad && ZRODLO_BDOT].filter(Boolean).join(', ') || ZRODLO_BDOT;
+    if (!osm?.daleko && !urzad) return { poziom: 'brak danych', fakt: MILCZY, zrodlo };
+    const odl = zOsm ?? urzad?.odleglosc ?? null;
+    if (odl === null) return { poziom: 'ok', fakt: 'brak cmentarza do 200 m', zrodlo };
     const p = przepis('CMENTARZE', '§ 3');
-    if (c.odleglosc < 50)
+    const fakt = odl < 1 ? 'cmentarz na działce albo tuż przy niej' : `cmentarz ${m(odl)} od działki`;
+    if (odl < 50)
       return {
         poziom: 'stop',
-        fakt: `cmentarz ${m(c.odleglosc)} od działki`,
+        fakt,
         skutek: `mieszkania nie mogą stać bliżej niż 50 m od cmentarza (${p})`,
         zrob: 'sprawdź, jaka część działki leży poza strefą 50 m',
         zrodlo,
       };
-    if (c.odleglosc < 150)
+    if (odl < 150)
       return {
         poziom: 'uwaga',
-        fakt: `cmentarz ${m(c.odleglosc)} od działki`,
+        fakt,
         skutek: `w pasie 50–150 m mieszkania są dopuszczalne tylko wtedy, gdy teren ma wodociąg i wszystkie budynki z niego korzystają (${p})`,
         zrob: 'potwierdź przyłącze wodociągowe',
         zrodlo,
       };
-    return { poziom: 'ok', fakt: `cmentarz ${m(c.odleglosc)}, poza strefą 150 m`, zrodlo };
+    return { poziom: 'ok', fakt: `cmentarz ${m(odl)}, poza strefą 150 m`, zrodlo };
   },
 
   async las({ dzialka: d, osm }) {
     const zEwidencji = d.boki.filter((b) => b.sasiedztwo === 'las').map((b) => b.id);
-    const zrodlo = zEwidencji.length ? 'Ewidencja gruntów (GUGiK)' : 'OpenStreetMap';
-    const naj = osm?.obszary.find((o) => o.rodzaj === 'las');
-    if (zEwidencji.length || (naj && naj.odleglosc < 12))
+    const zOsm = osm?.obszary.find((o) => o.rodzaj === 'las')?.odleglosc;
+    const urzad = zEwidencji.length || osm?.blisko ? undefined : await zUrzedu(d, 'las');
+    const zrodlo = zEwidencji.length ? 'Ewidencja gruntów (GUGiK)' : osm?.blisko ? 'OpenStreetMap' : ZRODLO_BDOT;
+    const odl = zOsm ?? urzad?.odleglosc ?? null;
+    if (zEwidencji.length || (odl !== null && odl < 12))
       return {
         poziom: 'uwaga',
         fakt: zEwidencji.length
           ? `las graniczy z bokiem ${zEwidencji.join(', ')}`
-          : `las ${m(naj?.odleglosc ?? 0)} od działki`,
+          : `las${urzad ? ' albo zadrzewienie' : ''} ${m(odl ?? 0)} od działki`,
         skutek: `budynek musi stać zwykle 12 m od granicy lasu większego niż 0,5 ha (${przepis('WT', '§ 283 ust. 8')})`,
         zrob: 'sprawdź na mapie ewidencyjnej, gdzie kończy się użytek Ls',
         zrodlo,
       };
-    if (!osm?.blisko) return { poziom: 'brak danych', fakt: 'mapa nie odpowiedziała', zrodlo };
+    if (!osm?.blisko && !urzad) return { poziom: 'brak danych', fakt: MILCZY, zrodlo };
     return { poziom: 'ok', fakt: 'brak lasu w odległości, która ogranicza zabudowę', zrodlo };
+  },
+
+  async woda({ dzialka: d }) {
+    const w = await zUrzedu(d, 'woda');
+    const zrodlo = ZRODLO_BDOT;
+    if (!w) return { poziom: 'brak danych', fakt: MILCZY, zrodlo };
+    const procent = Math.round(w.udzial * 100);
+    if (procent >= 2)
+      return {
+        poziom: procent >= 20 ? 'stop' : 'uwaga',
+        fakt: `staw, rzeka albo rów zajmuje ok. ${procent}% działki`,
+        skutek: `na wodzie nie postawisz budynku, a zasypanie stawu lub przełożenie rowu wymaga pozwolenia wodnoprawnego albo zgłoszenia (${przepis('WODNE', 'art. 389 i 394')})`,
+        zrob: 'sprawdź użytki Wp, Ws i W w wypisie z rejestru gruntów i zapytaj w Wodach Polskich',
+        zrodlo,
+      };
+    if (w.odleglosc !== null && w.odleglosc < 10)
+      return {
+        poziom: 'uwaga',
+        fakt: `woda ${w.odleglosc < 1 ? 'na granicy działki' : `${m(w.odleglosc)} od granicy`}`,
+        skutek: `przy wodach publicznych trzeba zostawić przejście 1,5 m od brzegu (${przepis('WODNE', 'art. 232')}), a grunt bywa mokry`,
+        zrob: 'zamów badania gruntu i sprawdź, czyja jest woda',
+        zrodlo,
+      };
+    return { poziom: 'ok', fakt: 'na działce i do 10 m od niej nie ma wody', zrodlo };
   },
 
   async spadek({ dzialka: d }) {

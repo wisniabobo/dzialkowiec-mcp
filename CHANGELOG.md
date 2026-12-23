@@ -10,7 +10,7 @@ Pierwsze publiczne wydanie.
 
 - Wyszukiwanie działek po identyfikatorze, obrębie z numerem, adresie i współrzędnych; listy i zakresy dowolnej liczby działek naraz.
 - Plan miejscowy i ogólny, warunki zabudowy po reformie, odczyt parametrów z uchwały.
-- 15 rodzajów zagrożeń i utrudnień: od powodzi po linie energetyczne.
+- 16 rodzajów zagrożeń i utrudnień: od powodzi po linie energetyczne.
 - Chłonność dla bloków, szeregów, bliźniaków, domów, biur, handlu i hal, z wariantem maksymalnym.
 - Przepisy techniczne w brzmieniu z 2026 r.: odległości, słońce, przesłanianie, parkingi, zieleń, place zabaw.
 - Koncepcja 3D i rysunek CAD w oknie rozmowy, eksport DXF, IFC, GLB, GeoJSON i CSV.

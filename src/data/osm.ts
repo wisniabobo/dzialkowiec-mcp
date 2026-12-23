@@ -186,7 +186,7 @@ node${wokolSrodka(700)}[highway=bus_stop];node${wokolSrodka(900)}[railway~"^(tra
 }
 
 /** Łączny czas na OpenStreetMap. Po nim analiza idzie dalej na danych z ewidencji. */
-const BUDZET = 11_000;
+const BUDZET = 6500;
 
 const DWA_TYGODNIE = 14 * 24 * GODZINA;
 

@@ -148,7 +148,7 @@ async function limityBezPodania(
     if (z)
       return {
         ustalenia: A.ustaleniaZLimitow(z.limity, zabudowa, t.dzialka.powierzchnia),
-        opis: `uchwała dla terenu ${z.symbol}, odczyt automatyczny; sprawdź go przez czytaj_uchwale: ${z.url}`,
+        opis: `uchwała dla terenu ${z.symbol}, odczyt automatyczny, do sprawdzenia z tekstem: ${z.url}`,
       };
   }
   // Wynik bez limitów wyglądałby jak odpowiedź, a byłby zgadywaniem: plan może tu dopuszczać dwa piętra albo sam trawnik.
@@ -300,7 +300,7 @@ async function pdfRaportu(a: A.Analiza, scena: Scena, podpis: string, o: OpcjePl
     czytaj,
     A.zagrozenia(t, czytaj),
     o.szacunekCeny ? sprobuj(transakcjeDoCeny(t, odDaty)) : null,
-    czytaj.then((p) => (p.mpzp.rysunek ? sprobuj(rysunekPlanu(t.dzialka, 1400)) : null)),
+    czytaj.then((p) => (p.mpzp.rysunek ? sprobuj(rysunekPlanu(t.dzialka)) : null)),
   ]);
   return raportPdf({
     a,
@@ -366,7 +366,7 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
     {
       title: 'Analiza działki',
       description:
-        'Pierwszy krok: położenie, wymiary, stan planistyczny i droga do pozwolenia, 15 zagrożeń w skrócie. Bez obliczania PUM.',
+        'Pierwszy krok: położenie, wymiary, stan planistyczny i droga do pozwolenia, 16 zagrożeń w skrócie. Bez obliczania PUM.',
       inputSchema: z.object({ dzialka }),
       annotations: odczyt,
     },

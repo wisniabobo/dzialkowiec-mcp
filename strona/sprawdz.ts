@@ -207,6 +207,7 @@ function pokazTeren(c: Extract<CzescBadania, { c: 'teren' }>) {
       'dzialka',
       c.teren.ewid.length > 1 ? `Działek: ${c.teren.ewid.length}` : `Działka ${m?.[1] ?? c.teren.nazwa}`,
       el('p', { class: 'gdzie' }, c.teren.ewid.length > 1 ? `${c.teren.nazwa}. ` : '', m?.[2] ?? ''),
+      el('div', { id: 'alarm' }),
       el('div', { class: 'dwie', id: 'obok-planu' }, fakty(c.teren, c.opis), el('div', { id: 'rysunek' })),
       c.teren.uwagi.length > 0 && el('p', { class: 'drobne' }, c.teren.uwagi.join(' ')),
     ),
@@ -215,7 +216,7 @@ function pokazTeren(c: Extract<CzescBadania, { c: 'teren' }>) {
     arkusz(
       'zagrozenia',
       'Co może zaskoczyć',
-      czekam('Sprawdzam 15 rejestrów: powódź, osuwiska, sieci, ochronę przyrody…'),
+      czekam('Sprawdzam 16 rzeczy: powódź, osuwiska, sieci, ochronę przyrody…'),
     ),
   );
   b.zabudowa = c.teren.dzialka.powierzchnia < 1800 ? 'jednorodzinna' : 'wielorodzinna';
@@ -445,6 +446,31 @@ function pokazZagrozenia(c: Extract<CzescBadania, { c: 'zagrozenia' }>) {
       el('summary', {}, 'Czego żaden rejestr nie powie'),
       el('ul', {}, ...c.pozaZasiegiem.map((x) => el('li', {}, x))),
     ),
+  );
+  // To, co przekreśla budowę, ma być widać przed jakąkolwiek liczbą metrów.
+  id('alarm').replaceChildren(
+    ...c.lista
+      .filter((z) => z.poziom === 'stop')
+      .map((z) =>
+        el(
+          'p',
+          { class: 'alarm' },
+          el('b', {}, `Stop: ${z.nazwa.toLowerCase()}. `),
+          z.fakt.charAt(0).toUpperCase() + z.fakt.slice(1),
+          '. ',
+          el(
+            'a',
+            {
+              href: '#zagrozenia',
+              click: (e) => {
+                e.preventDefault();
+                id('zagrozenia').scrollIntoView({ behavior: 'smooth' });
+              },
+            },
+            'Co z tym zrobić',
+          ),
+        ),
+      ),
   );
   krok('zagrozenia', 'jest');
 }
