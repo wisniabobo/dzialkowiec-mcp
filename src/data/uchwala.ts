@@ -470,8 +470,10 @@ export const poziom = (l: string): number => {
 
 /** Symbol w tekście: „MW.1”, „12MN/U”, „105.03-MW1”, „1Kz-MN”. Zwykłe słowo pisane wielką literą nim nie jest. */
 const SYMBOL_W_TEKSCIE = '(?:\\d[\\d.]{0,7}[-_.\\s]?)?[A-ZŁŚŻ]{1,5}[a-z]{0,2}(?![\\p{L}\\d]*[a-ząćęłńóśźż])';
+/** „Symbolem ogólnym MW”, „symbolem przeznaczenia 1MN”. */
+const RODZAJ_SYMBOLU = '(?:(?:przeznaczenia|(?:ogóln|literow|cyfrow|podstawow)\\p{L}*)\\s+)?';
 export const NAZWANY_TEREN = new RegExp(
-  `(?:(?:[Tt]eren|[Oo]bszar)\\p{L}*:?\\s+(?:o?znaczon\\p{L}+\\s+)?(?:na rysunku planu\\s+)?(?:symbol\\p{L}*:?\\s+(?:przeznaczenia\\s+)?)?|symbol\\p{L}*:?\\s+(?:przeznaczenia\\s+)?)[„"”']?(?:od\\s+)?(?:\\d{1,3}\\s?[-–—]\\s?)?${SYMBOL_W_TEKSCIE}`,
+  `(?:(?:[Tt]eren|[Oo]bszar)\\p{L}*:?\\s+(?:o?znaczon\\p{L}+\\s+)?(?:na rysunku planu\\s+)?(?:symbol\\p{L}*:?\\s+${RODZAJ_SYMBOLU})?|symbol\\p{L}*:?\\s+${RODZAJ_SYMBOLU})[„"”']?(?:od\\s+)?(?:\\d{1,3}\\s?[-–—]\\s?)?${SYMBOL_W_TEKSCIE}`,
   'u',
 );
 /** Punkt, który zaczyna się od symbolu: „b) 34MW,U i 35MW,U – do czterech kondygnacji”. */
@@ -501,6 +503,8 @@ const bezOplat = (p: string): string =>
 /** Skróty i zapisy, które znaczą to samo co pełne zdanie. */
 const ujednolic = (t: string): string =>
   t
+    // Znaki wyliczenia z edytorów: „᠆”, „•”, „▪”, „−”. Bez zamiany na myślnik całe wyliczenie wygląda na jedno zdanie.
+    .replace(/^([ \t]*)[᠆•·▪◦●○■□►▸‣⁃∙‒−](?=\s)/gmu, '$1-')
     .replace(/(?<!\p{L})w\. ?i\. ?z\.?(?=\s)/giu, 'wskaźnik intensywności zabudowy')
     // „max. % powierzchni zabudowanej - 40” i „min./max. wskaźnik intensywności – 0,8/1,2”.
     .replace(/(%[ \t]+powierzchni[^\d;%,\n]{3,60}?[-–:]\s*\d+(?:[.,]\d+)?)(?![\d%]|[.,]\d)/gi, '$1%')
@@ -546,6 +550,15 @@ function wiersze(t: string): string[] {
 const zUstepami = (p: string): string => p.replace(/^(§ ?\d+[a-z]?\.?)\s+(?=\d+[a-z]?\.\s)/, '$1\n');
 
 /**
+ * Jak `poziom`, ale z tiretami jako najniższym piętrem: „- na terenie 3MN-U maksymalna wysokość 9 m”. Myślnik z liczbą
+ * na początku wiersza bywa też dalszym ciągiem zdania: „dla terenów 1U, 2U, 3U / – 12,0 m”.
+ */
+export const pietro = (l: string, poprzedni = ''): number => {
+  if (!/^\s*[-–•]\s/.test(l)) return poziom(l);
+  return /^\s*[-–]\s+\d/.test(l) && poprzedni.trim() && !/[;:,.)”]\s*$/.test(poprzedni) ? 9 : 4;
+};
+
+/**
  * Usuwa z paragrafu ustępy i punkty, które wprost mówią o innych terenach: „a) w terenach MW.1, MW.2: 16 m”.
  * Zostaje wszystko, co dotyczy wskazanego terenu albo wszystkich.
  */
@@ -558,7 +571,7 @@ function tylkoTenTeren(p: string, dotyczy: (t: string) => boolean): string {
   let otwieraInny: boolean | undefined;
   return linie
     .filter((l, i) => {
-      const n = poziom(l);
+      const n = pietro(l, linie[i - 1]);
       if (n === 0) {
         oInnym = false;
         otwieraInny = undefined;
@@ -566,7 +579,7 @@ function tylkoTenTeren(p: string, dotyczy: (t: string) => boolean): string {
       if (n > 0 && n < 9 && n <= pomijany) {
         // Punkt ciągnie się do następnego numeru; lista symboli bywa złamana na kilka wierszy.
         let k = i + 1;
-        while (k < linie.length && k < i + 6 && poziom(linie[k] as string) === 9) k++;
+        while (k < linie.length && k < i + 6 && pietro(linie[k] as string, linie[k - 1]) === 9) k++;
         const punkt = linie.slice(i, k).join(' ').slice(0, 320);
         const nazwany = NAZWANY_TEREN.test(punkt) || ZACZYNA_SYMBOLEM.test(punkt);
         const cudzy = nazwany && !WYJATEK.test(punkt) && !dotyczy(punkt);
@@ -621,6 +634,34 @@ function podzielNaParagrafy(t: string): string[] {
   return wynik;
 }
 
+const SYMBOL_WIERSZA = '\\d{1,3}\\s?[A-Z]{1,4}[a-z]{0,2}(?:[/,-][A-Z]{1,4}[a-z]{0,2})*';
+/** „2MWU 1. Dla istniejącej zabudowy…”: tak zaczyna się w tabeli wiersz o kolejnym terenie. */
+const WIERSZ_TERENU = new RegExp(
+  `^\\s*(${SYMBOL_WIERSZA}(?:\\s*[,;]\\s*${SYMBOL_WIERSZA})*)[,;]?\\s+(1[.)]\\s+\\p{Lu}.*)$`,
+  'u',
+);
+const SAME_SYMBOLE = new RegExp(`^\\s*${SYMBOL_WIERSZA}(?:\\s*[,;]\\s*${SYMBOL_WIERSZA})*[,;]?\\s*$`, 'u');
+/**
+ * Paragraf, który jest tabelą „symbol terenu | ustalenia”, dzielimy na osobne paragrafy. Inaczej punkty 3 i 4 z wiersza
+ * o cudzym terenie uchodziłyby za nasze.
+ */
+function zTabeliTerenow(p: string): string[] {
+  const linie = p.split('\n');
+  const starty = linie.flatMap((l, i) => (WIERSZ_TERENU.test(l) ? [i] : []));
+  if (starty.length < 2) return [p];
+  const numer = /^\s*§ ?\d+[a-z]?\.?/.exec(p)?.[0].trim() ?? '§';
+  const wiersze = starty.map((od, k) => {
+    const [, symbole = '', pierwszy = ''] = WIERSZ_TERENU.exec(linie[od] as string) ?? [];
+    const reszta = linie.slice(od + 1, starty[k + 1]);
+    // „1U,MW, / 2U,MW, / 3U,MW” w wąskiej kolumnie rozlewa się na kilka wierszy pod pierwszym zdaniem.
+    const dalsze = reszta.slice(0, 10).filter((l) => SAME_SYMBOLE.test(l));
+    const tresc = reszta.filter((l, i) => i >= 10 || !SAME_SYMBOLE.test(l));
+    const nazwa = [symbole, ...dalsze].map((s) => s.trim().replace(/[,;]$/, '')).join(', ');
+    return `${numer} Dla terenów oznaczonych symbolami ${nazwa} ustala się:\n${[pierwszy, ...tresc].join('\n')}`;
+  });
+  return [linie.slice(0, starty[0]).join('\n'), ...wiersze];
+}
+
 /** Zapisy jednego terenu w osobnej karcie: „10. KARTA TERENU NR 010 1) SYMBOL I NR TERENU: 5U”. */
 const KARTA =
   /^\s*(?:§ ?\d+[a-z]?\.?\s*)?(?:(?:\d+[.)]\s*)?KARTA TERENU|\d+[.)]\s*Karta terenu|Karta terenu)(?!\p{L})/u;
@@ -652,14 +693,16 @@ export function wyciagZUchwaly(calosc: string, symbol: string | undefined, maks 
   if (!/§ ?\d|KARTA TERENU/.test(tekst))
     return { tresc: okolice(tekst, symbol), znaleziono: false, symbole: [], czesci: [] };
   const { wprost, dotyczy } = symbol ? oTerenie(symbol) : { wprost: () => false, dotyczy: () => false };
-  const surowe = podzielNaParagrafy(bezUwag(tekst)).map((p) => wiersze(ujednolic(zUstepami(p.trim()))).join('\n'));
+  const surowe = podzielNaParagrafy(bezUwag(tekst))
+    .flatMap((p) => zTabeliTerenow(p.trim()))
+    .map((p) => wiersze(ujednolic(zUstepami(p))).join('\n'));
   // „§ 22. Dla terenu, o którym mowa w § 21, ustala się…”: dopisujemy w nawiasie symbol, o który chodzi.
   const paragrafy = surowe.map((p) =>
     p.replace(
       /^(§[\s\S]{0,160}?teren\p{L}*,? o któr\p{L}+ mowa w § ?(\d+[a-z]?))(?![\d\p{L}])/u,
       (odeslanie, _, nr: string) => {
         const cel = surowe.find((x) => new RegExp(`^§ ?${nr}(?![\\d\\p{L}])`, 'u').test(x));
-        return symbol && cel && dotyczy(naglowek(cel)) ? `${odeslanie} [${symbol}]` : odeslanie;
+        return symbol && cel && ustepy(cel).some((u) => dotyczy(naglowek(u))) ? `${odeslanie} [${symbol}]` : odeslanie;
       },
     ),
   );
@@ -681,7 +724,7 @@ export function wyciagZUchwaly(calosc: string, symbol: string | undefined, maks 
     czesci.some((c) => {
       const byly = new Set(linie(c.tekst));
       const nowe = linie(s);
-      return c.tekst === s || (nowe.length > 2 && nowe.filter((l) => byly.has(l)).length > 0.7 * nowe.length);
+      return c.tekst === s || (nowe.length > 2 && nowe.every((l) => byly.has(l) || !/\d|dach/i.test(l)));
     });
   const dodaj = (s: string, oTerenie = false) => {
     if (!s || dlugosc + s.length > limitCalosci || powtorka(s)) return;
@@ -689,6 +732,9 @@ export function wyciagZUchwaly(calosc: string, symbol: string | undefined, maks 
     dlugosc += s.length;
   };
   let znaleziono = false;
+  /** „Dla terenu, o którym mowa w § 21”: cudzy teren bez symbolu. Gdy § 21 jest o naszym, symbol dopisaliśmy wyżej. */
+  const oWskazanym = (p: string) =>
+    /teren\S* o któr\S+ mowa w § ?\d/i.test(p.slice(0, 200).replace(',', '')) && !dotyczy(p.slice(0, 300));
   /** Paragraf zaczyna się od innego terenu, więc jego zasady nie są wspólne. */
   const oInnym = (p: string) =>
     !!symbol && (KARTA.test(p) || NAZWANY_TEREN.test(naglowek(p).slice(0, 400))) && !dotyczy(naglowek(p));
@@ -744,8 +790,9 @@ export function wyciagZUchwaly(calosc: string, symbol: string | undefined, maks 
             !dotyczy(x) &&
             !oInnym(x) &&
             !/istniejąc/i.test(naglowek(x).slice(0, 400)) &&
-            // „Dla terenu, o którym mowa w § 21”: to też cudzy teren, tylko bez symbolu.
-            !/teren\S* o któr\S+ mowa w § ?\d/i.test(x.slice(0, 200).replace(',', '')) &&
+            // Słowniczek objaśnia, czym jest wysokość, ale żadnej nie wyznacza.
+            !SLOWNIK.test(naglowek(x).slice(0, 300)) &&
+            !oWskazanym(x) &&
             !/emitor|ogrzewan|reklam|ogrodze|szyld/i.test(x.slice(0, 700)) &&
             brakuje.some((r) => r.test(x)),
         )
@@ -756,7 +803,7 @@ export function wyciagZUchwaly(calosc: string, symbol: string | undefined, maks 
   if (znaleziono && !czesci.some((c) => KSZTALT_DACHU.test(jedenWiersz(c.tekst)))) {
     const numer = czesci.map((c) => /dach\p{L}*[^;]{0,60}?(?:§ ?(\d+[a-z]?))/iu.exec(c.tekst)?.[1]).find(Boolean);
     const oDachu = paragrafy
-      .filter((p) => !dotyczy(p) && !oInnym(p))
+      .filter((p) => !oInnym(p) && !oWskazanym(p))
       .filter((p) => ![DACH_GDZIE_INDZIEJ, SLOWNIK].some((r) => r.test(naglowek(p).slice(0, 300))))
       .map((p) => bezPobocznych(p, (t) => KSZTALT_DACHU.test(jedenWiersz(t)) && !tylkoGdzieIndziej(t)))
       .filter((p) => KSZTALT_DACHU.test(jedenWiersz(p)));
@@ -802,8 +849,9 @@ function bezPobocznych(
 ): string {
   const wezly: { n: number; tekst: string; nad: number[]; zostaje: boolean }[] = [];
   let stos: number[] = [];
-  for (const l of p.split('\n')) {
-    const n = /^\s*[-–•]\s/.test(l) ? 4 : poziom(l);
+  const wiersze = p.split('\n');
+  for (const [nr, l] of wiersze.entries()) {
+    const n = pietro(l, wiersze[nr - 1]);
     const ostatni = wezly.at(-1);
     if (n === 9 && ostatni) {
       ostatni.tekst += `\n${l}`;

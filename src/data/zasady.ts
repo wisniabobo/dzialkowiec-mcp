@@ -1,6 +1,6 @@
 import type { Zabudowa } from '../engine/typy.js';
 import type { Punkt } from './limity.js';
-import { MIESZKANIA, trafnosc } from './trafnosc.js';
+import { MIESZKANIA, trafnosc, USLUGI, zNadrzednego } from './trafnosc.js';
 import { pl } from './uchwala.js';
 
 /**
@@ -45,46 +45,57 @@ interface Zdanie {
   /** Zdanie razem z punktem nadrzędnym, gdy samo nie mówi, czego dotyczy. */
   tekst: string;
   nad: string;
+  /** Punkty nadrzędne od najbliższego. To, o czym mówi bliższy, jest ważniejsze. */
+  wyzej: string[];
   cytat: string;
   oTerenie: boolean;
 }
 const zdania = (lista: Punkt[]): Zdanie[] =>
   lista.flatMap((p) => {
-    const nad = p.nad
-      .filter((n) => n.length < 260)
-      .slice(0, 2)
-      .reverse()
-      .join(' ');
+    const wyzej = p.nad.filter((n) => n.length < 260).slice(0, 3);
+    const nad = wyzej.slice(0, 2).reverse().join(' ');
     return (
       p.tekst
         // Czasem całe wyliczenie stoi w jednym wierszu: „a. wysokość do 10 m; b. dachy dwuspadowe”.
-        .split(/(?<=[.;])\s+(?=\p{Lu}\p{Ll}|(?:[a-z]|\d{1,2})[.)]\s)|;\s+(?=dach|geometri|kształt|kąt|dla\s)/u)
-        .map((t) => ({ tekst: jedenWiersz(t), nad, cytat: cytuj(p.zrodlo ?? p.tekst), oTerenie: !!p.oTerenie }))
+        .split(
+          /(?<=[.;])\s+(?=\p{Lu}\p{Ll}|(?:[a-z]|\d{1,2})[.)]\s)|;\s+(?=dach|geometri|kształt|kąt|dla\s|dopuszcza)/u,
+        )
+        .map((t, i, czesci) => ({
+          tekst: jedenWiersz(t),
+          nad,
+          // „Dla garaży dachy dwuspadowe; dopuszcza się także płaskie”: druga część mówi dalej o garażach.
+          wyzej: i > 0 && /^\s*dopuszcza/i.test(t) ? [czesci[i - 1] as string, ...wyzej] : wyzej,
+          cytat: cytuj(p.zrodlo ?? p.tekst),
+          oTerenie: !!p.oTerenie,
+        }))
     );
   });
 
 /** „Garażu zblokowanego z budynkiem mieszkalnym”: zdanie jest o tym, co wymienia najpierw. */
 const oObcym = (t: string): boolean => {
-  const [o, m] = [t.search(OBCE), t.search(MIESZKANIA)];
-  return o >= 0 && (m < 0 || o < m);
+  const o = t.search(OBCE);
+  const nasze = [MIESZKANIA, USLUGI].map((r) => t.search(r)).filter((i) => i >= 0);
+  return o >= 0 && !nasze.some((i) => i < o);
 };
 /** Czy zdanie mówi o budynku tej zabudowy: ani o garażu, ani o cudzej funkcji. */
-const oBudynku = (t: string, nad: string, z: Zabudowa): boolean => {
+const oCzymWyzej = (wyzej: string[], z: Zabudowa): number =>
+  wyzej.map((n) => (oObcym(n) ? 0 : zNadrzednego(n, z))).find((x) => x !== 1) ?? 1;
+const oBudynku = (t: string, { nad, wyzej }: Zdanie, z: Zabudowa): boolean => {
   const glowne = t.split(WYJATKI)[0] ?? t;
   if (oObcym(glowne)) return false;
   if (oObcym(nad) && !MIESZKANIA.test(glowne)) return false;
-  return trafnosc(glowne, z) > 0 && (trafnosc(nad, z) > 0 || trafnosc(glowne, z) > 1);
+  return trafnosc(glowne, z) > 0 && (oCzymWyzej(wyzej, z) > 0 || trafnosc(glowne, z) > 1);
 };
 
 const STOPIEN = '\\s*(?:°|º|˚|⁰|o(?![\\p{L}])|st\\.|stopni\\w*)';
 const LICZBA = '(\\d{1,2})(?:[.,]\\d)?';
 const ZAKRES = new RegExp(`${LICZBA}(?:${STOPIEN})?\\s*(?:-|–|—|÷|do|a|i)\\s*${LICZBA}${STOPIEN}`, 'iu');
 const DO = new RegExp(
-  `(?:\\bdo|nie większ\\p{L}+ niż|nie przekracza\\p{L}*|maks\\p{L}*\\.?|max\\.?)\\s*${LICZBA}${STOPIEN}`,
+  `(?:\\bdo|nie (?:może być )?(?:większ|wyższ)\\p{L}+ (?:niż|od)|nie (?:może )?przekracza\\p{L}*|maks\\p{L}*\\.?|max\\.?)\\s*${LICZBA}${STOPIEN}`,
   'iu',
 );
 const OD = new RegExp(
-  `(?:\\bod|min\\p{L}*\\.?|co najmniej|nie mniejsz\\p{L}+ niż|powyżej)\\s*${LICZBA}${STOPIEN}`,
+  `(?:\\bod|min\\p{L}*\\.?|co najmniej|nie (?:może być )?mniejsz\\p{L}+ niż|powyżej)\\s*${LICZBA}${STOPIEN}`,
   'iu',
 );
 const ROWNO = new RegExp(
@@ -121,14 +132,16 @@ export function katDachu(tekst: string): [number, number] | undefined {
 const TAKZE_PLASKI = pl(
   /(?:dopuszcza się|z (?:dopuszczeniem|możliwością)) (?:także |również |też )?(?:\w+ ){0,2}?dach\w* płask\w*(?!\w)/i,
 );
-const TYLKO_NAD = pl(/^\s*(?:nad|dla|na|w|stanowi\w*)[\s:]|(?:nad|części|taras|parter|łączni|wejści|gan[ek]|wykusz)/i);
+const TYLKO_NAD = pl(
+  /^\s*(?:nad|dla|na|w|stanowi\w*)[\s:]|(?:(?<!\w)nad(?!\w)|części|taras|parter|łączni|wejści|gan[ek]|wykusz)/i,
+);
 function takzePlaski(t: string): boolean {
   const m = TAKZE_PLASKI.exec(t);
   if (!m) return false;
   const dalej =
     t
       .slice(m.index + m[0].length)
-      .split(/;/)[0]
+      .split(/[;,]/)[0]
       ?.slice(0, 140) ?? '';
   return !OBCE.test(`${m[0]} ${dalej}`) && !TYLKO_NAD.test(dalej);
 }
@@ -136,8 +149,13 @@ function takzePlaski(t: string): boolean {
 const ZALEZY = pl(/w sąsiedztwie|nawiązując|w przypadku (?:gdy|jeśli|kontynuacji)|jeżeli|w uzasadnionych/i);
 const DACH = pl(/dach|połaci/i);
 const PLASKI = pl(/płask|stropodach|bezspadow|dach\w* zielon|zielon\w+ dach/i);
-const STROMY = pl(/strom\w|spadow|spadzist|symetryczn|kopert|mansard|naczółk|namiotow/i);
+const STROMY = pl(/strom\w|spadow|spadzist|(?:dwu|cztero|wielo)połaciow|symetryczn|kopert|mansard|naczółk|namiotow/i);
+/** „Wszystkie formy dachów krytych blachą w kolorze szarym”, „każdego rodzaju dachu”: obok koloru jest tu też zasada. */
+const DOWOLNA_FORMA = pl(
+  /(?:wszystkie|wszelkie|dowoln\w+|każd\w+) (?:form|rodzaj|konstrukcj|geometri|kształt)\w*(?:\s+\w+){0,3}?\s+dach/i,
+);
 const DOWOLNY = pl(/dowoln|indywidualn|nie (?:ustala|określa|narzuca|wprowadza) się/i);
+const dowolny = (t: string): boolean => DOWOLNY.test(t) || DOWOLNA_FORMA.test(t);
 /** Do tylu stopni dach uznajemy za płaski: tyle ma zwykły stropodach. */
 const PLASKO = 15;
 
@@ -152,23 +170,24 @@ function dach(lista: Zdanie[], z: Zabudowa): OdczytanaZasada | undefined {
     dodatek: boolean;
   };
   const glosy: Glos[] = [];
-  for (const { tekst, nad, cytat, oTerenie } of lista) {
+  for (const zdanie of lista) {
+    const { tekst, nad, cytat, oTerenie } = zdanie;
     const oDachu = DACH.test(tekst);
     if (!oDachu && !(DACH.test(nad) && /kąt|chyl|spad|płask|strom/i.test(tekst))) continue;
-    if (!oBudynku(tekst, nad, z)) continue;
+    if (!oBudynku(tekst, zdanie, z)) continue;
     // „Dach płaski – dach o nachyleniu do 10°” objaśnia pojęcie.
     if (/dach\S* (?:płask|nisk|wysok|strom)\S*\s*[–-]\s*(?:należy|to |dach\S* o )/i.test(tekst)) continue;
     // Samo „dopuszcza się dachy płaskie” jest zasadą, a „z dopuszczeniem dachów płaskich nad tarasem” wyjątkiem.
     const t = tekst.split(WYJATKI)[0] ?? tekst;
     if (ISTNIEJACE.test(t) || ZALEZY.test(t)) continue;
-    const kat = katDachu(t);
+    const kat = katDachu(t) ?? (/zastrzeżeniem,? że kąt/i.test(tekst) ? katDachu(tekst) : undefined);
     // Kolor dachu, panele na nim i zieleń do bilansu nie mówią, jaki dach ma być.
-    if (!kat && /biologicznie|retencj|panel|kolektor|anten|maszt|kolor|odcie|barw/i.test(t)) continue;
+    if (!kat && !DOWOLNA_FORMA.test(t) && /biologicznie|retencj|panel|kolektor|anten|maszt|kolor|odcie|barw/i.test(t))
+      continue;
     // „Dla dachów płaskich 8 m” to limit wysokości, a nie nakaz dachu.
     if (!kat && /wysokoś|\d\s*m(?![\p{L}²2])/iu.test(`${t} ${nad.slice(-60)}`)) continue;
-    const plaski =
-      PLASKI.test(t) || takzePlaski(tekst) || DOWOLNY.test(t) || (!!kat && !STROMY.test(t) && kat[0] === 0);
-    const stromy = STROMY.test(t) || DOWOLNY.test(t) || (!!kat && kat[1] > PLASKO);
+    const plaski = PLASKI.test(t) || takzePlaski(tekst) || dowolny(t) || (!!kat && !STROMY.test(t) && kat[0] === 0);
+    const stromy = STROMY.test(t) || dowolny(t) || (!!kat && kat[1] > PLASKO);
     if (!plaski && !stromy) continue;
     if (/^(?:dopuszcza|dopuszczeni)/i.test(t) && /(?:nad |części|taras|parterow|łączni|wejści)/i.test(t)) continue;
     glosy.push({ plaski, stromy, kat, cytat, oTerenie, dodatek: /^dopuszcza/i.test(t) });
@@ -182,7 +201,9 @@ function dach(lista: Zdanie[], z: Zabudowa): OdczytanaZasada | undefined {
   const stromy = wazne.some((g) => g.stromy);
   const zKatami = wazne.filter((g) => g.kat && g.kat[1] > PLASKO);
   const glowne = zKatami.filter((g) => !g.dodatek);
-  const katy = (glowne.length ? glowne : zKatami).map((g) => g.kat as [number, number]);
+  // „Dachy dwuspadowe o kącie do 15°”: spadek mały, ale to nadal nakaz dachu ze spadkiem, a nie zgoda na 30–45°.
+  const niskie = wazne.filter((g) => g.kat && !g.plaski);
+  const katy = (glowne.length ? glowne : zKatami.length ? zKatami : niskie).map((g) => g.kat as [number, number]);
   const kat: [number, number] | undefined = katy.length
     ? [Math.max(...katy.map((k) => k[0])), Math.min(...katy.map((k) => k[1]))]
     : undefined;
@@ -246,7 +267,7 @@ function metry(
   cudzy: (t: string) => boolean,
 ): { v: number; cytat: string } | undefined {
   const znalezione: { v: number; waga: number; cytat: string }[] = [];
-  for (const { tekst, nad, cytat, oTerenie } of lista) {
+  for (const { tekst, nad, wyzej, cytat, oTerenie } of lista) {
     const m = termin.exec(tekst);
     const zNad = !m && termin.test(nad) && /:\s*$/.test(nad);
     if (!m && !zNad) continue;
@@ -276,7 +297,8 @@ function metry(
       const po = t.slice((k.index ?? 0) + k[0].length).split(/[,;]|\d/)[0] ?? '';
       // „Do 16 m dla budynków na terenach oznaczonych symbolem 1.MW, na pozostałym terenie nie określa się”.
       if (cudzy(`${przed} ${t.slice((k.index ?? 0) + k[0].length).split(/;|,\s|\d\s*m(?!\p{L})/u)[0] ?? ''}`)) continue;
-      const oCzym = [`${przed} ${po}`, tekst, nad].map((x) => trafnosc(x, z)).find((x) => x !== 1) ?? 1;
+      const tu = [`${przed} ${po}`, tekst].map((x) => trafnosc(x, z)).find((x) => x !== 1);
+      const oCzym = tu ?? oCzymWyzej(wyzej, z);
       if (!oCzym || (OBCE.test(`${przed} ${po}`) && !MIESZKANIA.test(`${przed} ${po}`))) continue;
       znalezione.push({ v, waga: oCzym * 2 + Number(oTerenie), cytat });
     }

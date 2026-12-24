@@ -60,6 +60,40 @@ b) maksymalny udział powierzchni zabudowy: 45%.`);
     expect(czytaj(t, '3MW').limity).toEqual([]);
   });
 
+  it('w tabeli „symbol | ustalenia” bierze tylko swój wiersz', () => {
+    const t = par(`§ 2. Parametry zabudowy:
+1MW 1. Zabudowę należy kształtować o wysokości do 3 kondygnacji nadziemnych.
+2. Ustala się wskaźnik intensywności zabudowy od 0,5 do 1,0.
+2MW, 1. Zabudowę należy kształtować o wysokości do 6 kondygnacji nadziemnych.
+3MW
+2. Ustala się wskaźnik intensywności zabudowy od 0,5 do 2,0.`);
+    expect(wartosci(czytaj(t, '1MW').limity)).toMatchObject({ kondygnacje: 3, intensywnosc: 1 });
+    expect(wartosci(czytaj(t, '3MW').limity)).toMatchObject({ kondygnacje: 6, intensywnosc: 2 });
+  });
+
+  it('w jednym zdaniu o dwóch grupach terenów wybiera swoją', () => {
+    const t = par(`§ 2. 1. Wyznacza się tereny usług, oznaczone symbolami od 1U do 5U.
+2. Ustala się:
+1) maksymalna wysokość zabudowy: dla terenów 1U, 2U, 3U
+– 12,0 m tj. maksymalnie 3 kondygnacje nadziemne; dla terenów 4U, 5U - 15,0 m tj. maksymalnie 4 kondygnacje nadziemne;`);
+    expect(wartosci(czytaj(t, '2U', 'biurowa').limity)).toMatchObject({ wysokosc: 12, kondygnacje: 3 });
+    expect(wartosci(czytaj(t, '5U', 'biurowa').limity)).toMatchObject({ wysokosc: 15, kondygnacje: 4 });
+  });
+
+  it('słowa przy liczbie są ważniejsze niż nagłówek całego terenu', () => {
+    const t = par(`§ 2. 1. Dla terenów zabudowy usługowo-mieszkaniowej, oznaczonych symbolem 1UM, ustala się:
+1) wskaźnik powierzchni zabudowy – maksymalnie:
+a) dla zabudowy mieszkaniowej:
+- wielorodzinnej 25%,
+- jednorodzinnej 35%,
+b) zabudowy usługowej 40%;
+2) maksymalna wysokość zabudowy:
+a) budynki mieszkalne – 12,0 m,
+b) inne obiekty – 5,0 m;`);
+    expect(wartosci(czytaj(t, '1UM', 'biurowa').limity)).toMatchObject({ zabudowa: 0.4 });
+    expect(wartosci(czytaj(t, '1UM').limity)).toMatchObject({ zabudowa: 0.25, wysokosc: 12 });
+  });
+
   it('limit ze strefy z rysunku podaje osobno', () => {
     const t = par(`§ 2. 1. Wyznacza się Teren zabudowy mieszkaniowej wielorodzinnej, oznaczony symbolem MW.1.
 2. Ustala się:

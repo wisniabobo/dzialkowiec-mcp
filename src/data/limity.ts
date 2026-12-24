@@ -1,12 +1,12 @@
 import type { Zabudowa } from '../engine/typy.js';
-import { TYPY_DOMOW, trafnosc, USLUGI } from './trafnosc.js';
+import { TYPY_DOMOW, trafnosc, USLUGI, zNadrzednego } from './trafnosc.js';
 import {
   cyframi,
   NAZWANY_TEREN,
   naglowek,
   oTerenie as naszTeren,
+  pietro,
   pl,
-  poziom,
   WYJATEK,
   type WyciagUchwaly,
   ZACZYNA_SYMBOLEM,
@@ -56,8 +56,9 @@ const jedenWiersz = (s: string) => s.replace(/\s+/g, ' ').trim();
 function punkty(tresc: string): Punkt[] {
   const wezly: { n: number; tekst: string; nad: number[] }[] = [];
   let stos: number[] = [];
-  for (const l of cyframi(tresc).split('\n')) {
-    const n = /^\s*[-–•]\s/.test(l) ? 4 : poziom(l);
+  const wiersze = cyframi(tresc).split('\n');
+  for (const [nr, l] of wiersze.entries()) {
+    const n = pietro(l, wiersze[nr - 1]);
     const ostatni = wezly.at(-1);
     if (n === 9 && ostatni) {
       ostatni.tekst += ` ${l}`;
@@ -99,7 +100,7 @@ const DODATKI = pl(
 );
 /** Dalej w zdaniu są wyjątki i warunki dodatkowe, a nie sam limit. */
 const WYJATEK_OD = pl(
-  /(?:,\s*|\s)(?:z[ae]?\s+)?(?:wyjątkiem|wyłączeniem)|,?\s+oprócz\s|,?\s+(?:przy czym|z tym,? że|z zastrzeżeniem|w tym(?! wysokość)|z czego|o ile|chyba że)\s|,?\s+nie dotyczy\s/i,
+  /(?:,\s*|\s)(?:z[ae]?\s+)?(?:wyjątkiem|wyłączeniem)|,?\s+oprócz\s|,?\s+(?:przy czym|z tym,? że|z zastrzeżeniem|w tym(?! wysokość| \d+(?:[.,]\d+)? ?m? dla)|z czego|o ile|chyba że)\s|,?\s+nie dotyczy\s/i,
 );
 /** „2 kondygnacje, w tym poddasze użytkowe, do 10 m”: poddasze w środku zdania niczego nie wyłącza. */
 const Z_PODDASZEM = pl(
@@ -111,7 +112,7 @@ const INNY_WYMIAR = pl(/(?:odległoś|szerokoś|długoś|głębokoś|promieni|ś
 /** „Na działkach większych niż 900 m²” mówi, kiedy limit obowiązuje, a nie ile wynosi. */
 const WARUNEK = pl(/dział\w+ (?:budowlan\w+ )?(?:o powierzchni |większ|mniejsz|powyżej|poniżej|do |od )[^\d]{0,40}$/i);
 const STREFA = pl(
-  /(?:^|\s)(?:w|dla|na|na obszarze|w granicach|w obrębie|w zasięgu)\s+(?:\w+\s+){0,2}(?:stref\w*|jednost\w+ (?:urbanistyczn|struktural|planistyczn)\w*|obszar\w+ (?:\w+ )?chronion\w*)/i,
+  /(?:^|\s)(?:w|dla|na|na obszarze|w granicach|w obrębie|w zasięgu)\s+(?:(?:\w|\.)+\s+){0,2}(?:stref\w*|jednost\w+ (?:urbanistyczn|struktural|planistyczn)\w*|obszar\w+ (?:\w+ )?chronion\w*)/i,
 );
 /** „Dopuszcza się zwiększenie powierzchni zabudowy do 90%” to wyjątek pod warunkami, a nie limit terenu. */
 const ODSTEPSTWO = pl(/(?:zwiększeni|podwyższeni|obniżeni|zmniejszeni|przekroczeni)\w+\s+(?:\w+\s+){0,4}$/i);
@@ -125,14 +126,15 @@ const MAKSIMUM = pl(
 /**
  * Dzieli tekst między dwiema liczbami na słowa o poprzedniej i o następnej. „12 m dla domów, 5 m…” kończy się
  * przecinkiem, więc całość opisuje 12 m; „9 m, wysokość wiat – 5 m” od przecinka się zaczyna, więc opisuje 5 m.
+ * Przecinek w liczbie („15,0 m”) i w wyliczeniu symboli („U33, U34, U43”) nie kończy zdania.
  */
+const GRANICE = /;|,(?!\d)(?!\s*\d{0,3}[.\s]?[A-ZŁŚŻ]{1,5}[a-z]{0,2}[.\d\s,;)/-])/g;
 function podziel(luka: string, pierwsza: boolean, ostatnia = false): [string, string] {
   if (pierwsza) return ['', luka];
   if (/^\s*[,;.]/.test(luka)) return ['', luka];
-  // Przecinek w wyliczeniu symboli („U33, U34, U43”) nie kończy zdania.
-  if (ostatnia) return [luka.split(/;|,(?!\s*\d{0,3}[.\s]?[A-ZŁŚŻ]{1,5}[a-z]{0,2}[.\d\s,;)/-])/)[0] ?? '', ''];
+  if (ostatnia) return [luka.split(GRANICE)[0] ?? '', ''];
   if (/[,;]\s*$/.test(luka)) return [luka, ''];
-  const i = Math.max(luka.lastIndexOf(','), luka.lastIndexOf(';'));
+  const i = [...luka.matchAll(GRANICE)].at(-1)?.index ?? -1;
   return i < 0 ? ['', luka] : [luka.slice(0, i), luka.slice(i)];
 }
 
@@ -163,7 +165,8 @@ function nadTerminem(nad: string[], termin: RegExp): string {
   for (const [i, n] of nad.slice(0, 3).entries()) {
     if (n.length > 260) return '';
     if (termin.test(n))
-      return /\d\s*%|\d[.,]\d/.test(n)
+      // „Intensywność: minimalna – 0,01, maksymalna:” ma swoją liczbę, ale ta druga stoi dopiero w podpunktach.
+      return /\d\s*%|\d[.,]\d/.test(n) && !/maksymaln\S*\s*:\s*$/i.test(n)
         ? ''
         : nad
             .slice(0, i + 1)
@@ -278,7 +281,8 @@ export function limityZTekstu(
       // „Zwiększenie maksymalnej powierzchni zabudowy”: odstępstwo stoi tuż przed szukanym słowem.
       if (wlasny && ODSTEPSTWO.test(caly.slice(0, poczatek))) return [];
       const wszystkie = liczby(t, jednostka);
-      const nadrzedne = p.nad.filter((n) => n.length < 260 && /:\s*$/.test(n)).join(' ');
+      // Od najbliższego: „zabudowy usługowej” z punktu wyżej jest ważniejsze niż „usługowo-mieszkaniowej” z nagłówka.
+      const nadrzedne = p.nad.filter((n) => n.length < 260 && /:\s*$/.test(n));
       const wStrefach = p.nad.some((n) => STREFA.test(n)) || STREFA.test(caly.slice(0, poczatek));
       return wszystkie.flatMap((q, i): Kandydat[] => {
         if (q.v < zakres[0] || q.v > zakres[1]) return [];
@@ -303,11 +307,11 @@ export function limityZTekstu(
         const minCzolo = /minimaln|\bmin\./i.test(czolo) || MINIMUM.test(koniecRodzica);
         const maksCzolo = /maksymaln|\bmaks?\./i.test(czolo) || MAKSIMUM.test(koniecRodzica);
         if (rodzaj === 'gora' && (minTu || (!maksTu && minCzolo && !maksCzolo))) return [];
-        if (rodzaj === 'dol' && maksTu && !minTu && !minCzolo) return [];
+        if (rodzaj === 'dol' && !minTu && (MAKSIMUM.test(koniecRodzica) || (maksTu && !minCzolo))) return [];
         // O jakiej zabudowie mowa: najpierw słowa przy liczbie, potem punkt nadrzędny, na końcu początek tego samego punktu.
         const oCzym =
-          [kontekst, `${zGory ? rodzic : ''} ${nadrzedne}`, t.slice(0, q.od)]
-            .map((x) => trafnosc(x, zabudowa))
+          [kontekst, ...nadrzedne, zGory ? rodzic : '', t.slice(0, q.od)]
+            .map((x, nr) => (nr ? zNadrzednego(x, zabudowa) : trafnosc(x, zabudowa)))
             .find((x) => x !== 1) ?? 1;
         return [
           {
@@ -318,7 +322,7 @@ export function limityZTekstu(
             // „25 m, a w strefie obniżonej wysokości 16 m”: strefy dotyczy tylko druga liczba.
             strefa: wStrefach || STREFA.test(przed) || (i === wszystkie.length - 1 && STREFA.test(t.slice(q.do))),
             wlasny: !!p.oTerenie,
-            minimum: minTu || (minCzolo && !maksTu),
+            minimum: minTu || (minCzolo && !maksTu && !MAKSIMUM.test(koniecRodzica)),
             cytat: jedenWiersz(`${wlasny ? '' : rodzic} ${p.zrodlo ?? p.tekst}`)
               .replace(/^\S{1,4}[).]\s*/, '')
               .slice(0, 260),
@@ -494,6 +498,10 @@ function zakazBudowy(lista: Punkt[]): string | undefined {
   return undefined;
 }
 
+const RODZAJE_INNE = {
+  mieszkanie: pl(/inn\w*\s+(?:funkcj\w*\s+|przeznaczeni\w*\s+)?niż\s+mieszk/i),
+  praca: pl(/(?:budynk\w*|obiek\w*)[^,;]{0,50}\sinn\w*\s+(?:funkcj\w*\s+)?niż\s+usług/i),
+};
 /** Miejsca postojowe: na mieszkanie albo dom, a dla usług i produkcji na 100 m². */
 function miejsca(lista: Punkt[], z: Zabudowa): OdczytanyLimit | undefined {
   const MIEJSCE = '(?:miejsc\\p{L}*|stanowisk\\p{L}*|m\\. ?p\\.)';
@@ -524,7 +532,9 @@ function miejsca(lista: Punkt[], z: Zabudowa): OdczytanyLimit | undefined {
     )
     // „- dla sklepów 1 stanowisko na 20 m², - dla biur 3 na 100 m²”: każda funkcja osobno.
     .flatMap((t) => t.split(/[,;:]\s+[-–•]\s+(?=(?:dla|na|w)\s)/))
-    .filter((t) => /miejsc|stanowisk|m\. ?p\./i.test(t) && !/rower/i.test(t) && trafnosc(t, z));
+    .filter((t) => /miejsc|stanowisk|m\. ?p\./i.test(t) && !/rower/i.test(t) && trafnosc(t, z))
+    // „Lokal usługowy w budynku o przeznaczeniu innym niż usługowym” to sklep w bloku, a nie biurowiec.
+    .filter((t) => !(RODZAJE_INNE[TYPY_DOMOW[z] || z === 'wielorodzinna' ? 'mieszkanie' : 'praca'] as RegExp).test(t));
   if (z === 'wielorodzinna' || TYPY_DOMOW[z]) {
     for (const t of oMiejscach) {
       const v = sztuk(
