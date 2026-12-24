@@ -94,6 +94,12 @@ export const AKTY = {
     dziennik: 'Dz.U. 2024 poz. 1116',
     url: eli(2024, 1116),
   },
+  NIERUCHOMOSCI: {
+    skrot: 'u.g.n.',
+    tytul: 'Ustawa z 21 sierpnia 1997 r. o gospodarce nieruchomościami',
+    dziennik: 'Dz.U. 2026 poz. 399 (zm. poz. 912)',
+    url: eli(2026, 399),
+  },
   KW: {
     skrot: 'u.k.w.h.',
     tytul: 'Ustawa z 6 lipca 1982 r. o księgach wieczystych i hipotece',

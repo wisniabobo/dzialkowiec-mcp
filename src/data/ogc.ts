@@ -123,10 +123,11 @@ export function atrybutyGeoserver(t: string): { warstwa: string; pola: Record<st
 }
 
 const encje: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', nbsp: ' ', apos: "'" };
+const znak = (kod: number): string => (kod > 0 && kod <= 0x10_ffff ? String.fromCodePoint(kod) : '');
 export const odkoduj = (s: string): string =>
   s
-    .replace(/&#(\d+);/g, (_, k) => String.fromCodePoint(Number(k)))
-    .replace(/&#x([0-9a-f]+);/gi, (_, k) => String.fromCodePoint(Number.parseInt(k, 16)))
+    .replace(/&#(\d+);/g, (_, k) => znak(Number(k)))
+    .replace(/&#x([0-9a-f]+);/gi, (_, k) => znak(Number.parseInt(k, 16)))
     .replace(/&(\w+);/g, (c, k) => encje[k] ?? c);
 
 /** Tabele HTML z GetFeatureInfo: albo wiersze „nazwa | wartość”, albo nagłówek i wiersze danych. */

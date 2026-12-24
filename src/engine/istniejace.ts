@@ -1,7 +1,7 @@
 import type { Dzialka } from '../geo/dzialka.js';
 import { type Obszar, obwod, pole, przeciecie } from '../geo/geometria.js';
 import { daneBryly, powierzchnieBryly } from './pum.js';
-import type { BudynekIstniejacy } from './typy.js';
+import type { BudynekIstniejacy, Ustalenia } from './typy.js';
 
 /** Co zrobić z tym, co już stoi. Bez decyzji: blok, szkoła, zabytek i cudzy budynek zostają, reszta do rozbiórki. */
 export type LosBudynkow = 'zostaja' | 'rozbiorka';
@@ -38,6 +38,17 @@ export interface StanIstniejacy {
   zostaje: { zabudowa: number; calkowita: number; domy: number };
   /** Drugi scenariusz: rozbiórka tego, co zostaje, albo dobudowa obok tego, co miało zniknąć. */
   drugi?: { los: LosBudynkow; uzytkowa: number; mieszkania: number; kondygnacje: number };
+  nadbudowa?: Nadbudowa;
+}
+
+/** Ile pięter plan pozwala jeszcze dołożyć na największym budynku, który zostaje. */
+export interface Nadbudowa {
+  stoi: number;
+  dodatkowe: number;
+  /** Powierzchnia całkowita dołożonych pięter [m²]. */
+  calkowita: number;
+  /** Zapis planu, który zatrzymuje dalszą nadbudowę. */
+  ogranicza: string;
 }
 
 export const zostajeDomyslnie = (b: BudynekIstniejacy): boolean =>
@@ -52,6 +63,27 @@ const DUZY = 400;
 /** Który scenariusz pokazać obok głównego; bez wartości, gdy na działce stoi tylko drobna zabudowa. */
 export const drugiScenariusz = (s: StanIstniejacy): LosBudynkow | undefined =>
   s.budynki.some((b) => b.zostaje) ? 'rozbiorka' : s.calkowita >= DUZY || s.zabudowa >= DUZY ? 'zostaja' : undefined;
+
+/** Piętro w nadbudowie razem ze stropem [m]. */
+const PIETRO = 3;
+/** Nadbudowa wobec limitów planu. Bez wartości, gdy nie znamy pięter albo plan nie ogranicza wysokości. */
+export function ocenNadbudowe(s: StanIstniejacy, u: Ustalenia, powierzchniaDzialki: number): Nadbudowa | undefined {
+  const [b] = s.budynki
+    .filter((x) => x.zostaje && !x.czesciowo && x.kondygnacje !== undefined && x.zabudowa >= 80)
+    .sort((p, q) => q.zabudowa - p.zabudowa);
+  if (!b?.kondygnacje || (u.kondygnacje === undefined && u.wysokosc === undefined)) return undefined;
+  const mozliwosci: [number, string][] = [
+    [(u.kondygnacje ?? Infinity) - b.kondygnacje, `${u.kondygnacje} kond.`],
+    [((u.wysokosc ?? Infinity) - b.wysokosc) / PIETRO, `wysokość ${u.wysokosc} m`],
+    [
+      ((u.intensywnosc ?? Infinity) * powierzchniaDzialki - s.zostaje.calkowita) / b.zabudowa,
+      `intensywność ${u.intensywnosc}`,
+    ],
+  ];
+  const [ile, ogranicza] = mozliwosci.reduce((a, x) => (x[0] < a[0] ? x : a));
+  const dodatkowe = Math.max(0, Math.floor(ile + 0.05));
+  return { stoi: b.kondygnacje, dodatkowe, calkowita: dodatkowe * b.zabudowa, ogranicza };
+}
 
 /** Szerokość budynku: krótszy bok prostokąta o tym samym polu i obwodzie. */
 export const trakt = (o: Obszar): number => {

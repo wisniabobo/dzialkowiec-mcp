@@ -1,10 +1,12 @@
 import './dopelnienia.js';
 import { extractText, getDocumentProxy } from 'unpdf';
-import { adresyDziennika, czyProjekt } from './dzienniki.js';
+import { tekstAktuXml, tekstRtf, toAktXml, toRtf, zArchiwum } from './akt.js';
+import { adresyDziennika, czyProjekt, plikZeStronyDziennika } from './dzienniki.js';
 import { BladZrodla, sprobuj } from './http.js';
 import { odkoduj } from './ogc.js';
 import { doPamieci, zPamieci } from './pamiec.js';
 import { pobierzPubliczny } from './publiczny.js';
+import { toZip } from './zip.js';
 
 export interface Uchwala {
   url: string;
@@ -86,8 +88,22 @@ export async function znajdzZapisy(
 
 const MIESIAC = 30 * 24 * 3_600_000;
 
-/** Tekst uchwały z pliku albo strony. Pliki PDF zostają w pamięci na dysku, strony czytamy za każdym razem. */
-export async function wczytajUchwale(url: string): Promise<Uchwala> {
+const wDrodze = new Map<string, Promise<Uchwala>>();
+/** Ile uchwał właśnie się pobiera; na tej podstawie wiadomo, czy wolno zacząć kolejną z wyprzedzeniem. */
+export const pobieraneUchwaly = (): number => wDrodze.size;
+
+/** Tekst uchwały z pliku albo strony. Pytania o tę samą uchwałę, zadane w trakcie pobierania, czekają na jeden plik. */
+export function wczytajUchwale(podany: string): Promise<Uchwala> {
+  const url = plikZeStronyDziennika(podany) ?? podany;
+  const trwa = wDrodze.get(url);
+  if (trwa) return trwa;
+  const p = zPamieciAlboSieci(url).finally(() => wDrodze.delete(url));
+  wDrodze.set(url, p);
+  return p;
+}
+
+/** Pliki PDF zostają w pamięci na dysku, strony czytamy za każdym razem. */
+async function zPamieciAlboSieci(url: string): Promise<Uchwala> {
   const klucz = `uchwala-2:${url}`;
   const byla = await zPamieci<Uchwala>(klucz, MIESIAC);
   if (byla) return byla;
@@ -97,7 +113,21 @@ export async function wczytajUchwale(url: string): Promise<Uchwala> {
 }
 
 async function pobierzUchwale(url: string): Promise<Uchwala> {
-  const { dane, typ, url: koncowy } = await pobierzPubliczny(url);
+  const p = await pobierzPubliczny(url);
+  const { typ, url: koncowy } = p;
+  let { dane } = p;
+  // O formacie decyduje treść: urzędy opisują PDF jako „attachment”, a uchwałę potrafią spakować do ZIP-a.
+  if (toZip(dane)) {
+    const a = zArchiwum(dane);
+    if (!a) throw new BladZrodla('Uchwała', 'w archiwum ZIP nie ma pliku z tekstem uchwały', 415);
+    if ('tekst' in a)
+      return { url: koncowy, tekst: wyczysc(a.tekst), strony: 1, pliki: [], projekt: czyProjekt(a.tekst) };
+    dane = a.pdf;
+  }
+  if (toRtf(dane)) {
+    const t = tekstRtf(dane);
+    return { url: koncowy, tekst: wyczysc(t), strony: 1, pliki: [], projekt: czyProjekt(t) };
+  }
   if (dane.toString('latin1', 0, 5) === '%PDF-') {
     const pdf = await getDocumentProxy(new Uint8Array(dane));
     const { text, totalPages } = await extractText(pdf, { mergePages: false });
@@ -115,6 +145,11 @@ async function pobierzUchwale(url: string): Promise<Uchwala> {
       projekt: czyProjekt(tekst),
       ...(uszkodzonyTekst(czysty) ? { uszkodzony: true, stronami: text.map((x) => x.replace(/\s+/g, ' ')) } : {}),
     };
+  }
+  if (/xml|octet|attachment/i.test(typ) || !typ) {
+    const xml = dane.toString('utf8');
+    if (toAktXml(xml))
+      return { url: koncowy, tekst: wyczysc(tekstAktuXml(xml)), strony: 1, pliki: [], projekt: czyProjekt(xml) };
   }
   if (/html|xml|text/i.test(typ)) {
     const kodowanie =
@@ -640,8 +675,16 @@ export function wyciagZUchwaly(calosc: string, symbol: string | undefined, maks 
   const czesci: WyciagUchwaly['czesci'] = [];
   let dlugosc = 0;
   let limitCalosci = maks;
+  const linie = (t: string) => t.split('\n').flatMap((l) => (l.trim().length > 12 ? [l.trim()] : []));
+  /** Karta terenu bywa jednocześnie „paragrafem o terenie” i „zasadami parkowania”. Drugi raz tylko zajmuje miejsce. */
+  const powtorka = (s: string): boolean =>
+    czesci.some((c) => {
+      const byly = new Set(linie(c.tekst));
+      const nowe = linie(s);
+      return c.tekst === s || (nowe.length > 2 && nowe.filter((l) => byly.has(l)).length > 0.7 * nowe.length);
+    });
   const dodaj = (s: string, oTerenie = false) => {
-    if (!s || dlugosc + s.length > limitCalosci || czesci.some((c) => c.tekst === s)) return;
+    if (!s || dlugosc + s.length > limitCalosci || powtorka(s)) return;
     czesci.push({ tekst: s, oTerenie });
     dlugosc += s.length;
   };

@@ -100,6 +100,39 @@ export function ramka(punkty: Iterable<Punkt>): Prostokat {
   return r;
 }
 
+/** Części łamanej, które leżą w prostokącie (metoda Lianga i Barsky'ego). */
+export function przytnijLinie(l: Punkt[], r: Prostokat): Punkt[][] {
+  const wynik: Punkt[][] = [];
+  let biezaca: Punkt[] | null = null;
+  for (let i = 1; i < l.length; i++) {
+    const [a, b] = [l[i - 1] as Punkt, l[i] as Punkt];
+    const [dx, dy] = [b.x - a.x, b.y - a.y];
+    let [t0, t1] = [0, 1];
+    for (const [p, q] of [
+      [-dx, a.x - r.minX],
+      [dx, r.maxX - a.x],
+      [-dy, a.y - r.minY],
+      [dy, r.maxY - a.y],
+    ] as const) {
+      if (p < 0) t0 = Math.max(t0, q / p);
+      else if (p > 0) t1 = Math.min(t1, q / p);
+      else if (q < 0) t1 = -1;
+    }
+    if (t0 >= t1) {
+      biezaca = null;
+      continue;
+    }
+    const w = (t: number): Punkt => (t === 0 ? a : t === 1 ? b : { x: a.x + dx * t, y: a.y + dy * t });
+    if (biezaca && t0 === 0) biezaca.push(w(t1));
+    else {
+      biezaca = [w(t0), w(t1)];
+      wynik.push(biezaca);
+    }
+    if (t1 < 1) biezaca = null;
+  }
+  return wynik;
+}
+
 export const ramkaObszaru = (o: Obszar): Prostokat => ramka(o.flat());
 
 export function srodekCiezkosci(o: Obszar): Punkt {

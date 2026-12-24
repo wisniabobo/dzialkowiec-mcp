@@ -63,33 +63,48 @@ export interface WynikSasiedztwa {
   uwagi: string[];
 }
 
-/**
- * Ustala, co leży za każdym bokiem działki. Najpierw użytek z ewidencji (dr, Ls, Tk…),
- * a gdy powiat go nie udostępnia, oś drogi i budynki z OpenStreetMap.
- */
-export async function rozpoznajSasiedztwo(d: Dzialka, osm: OtoczenieOsm | null): Promise<WynikSasiedztwa> {
-  const drogowe = new Set<string>();
-  const wolne = new Map<string, Sasiad>();
-  let bezUzytkow = 0;
-  let zbadane = 0;
-  let poKsztalcie = false;
-  // Najdłuższe boki każdej osobnej części terenu; przy wielu częściach po kilka, żeby nie mnożyć zapytań.
+/** Najdłuższe boki każdej osobnej części terenu; przy wielu częściach po kilka, żeby nie mnożyć zapytań. */
+function istotneBoki(d: Dzialka): Bok[] {
   const czesci = kompleksy(d).slice(0, 5);
-  const istotne = czesci.flatMap((c) =>
+  return czesci.flatMap((c) =>
     [...c.boki]
       .sort((a, b) => b.dlugosc - a.dlugosc)
       .slice(0, czesci.length > 1 ? 6 : 12)
       .filter((b) => b.dlugosc >= 3),
   );
+}
+
+/** Pobiera działki za granicą z wyprzedzeniem, równolegle z resztą danych. Odpowiedzi czekają w pamięci. */
+export const uprzedzSasiadow = (d: Dzialka): Promise<unknown> =>
+  Promise.all(istotneBoki(d).flatMap((b) => probki(b).map((p) => sprobuj(dzialkaWPunkcie(doPuwg(d, p))))));
+
+/**
+ * Ustala, co leży za każdym bokiem działki. Najpierw użytek z ewidencji (dr, Ls, Tk…),
+ * a gdy powiat go nie udostępnia, oś drogi i budynki z OpenStreetMap. `ewidencja: false` pomija powiat, który milczy:
+ * krajowa usługa czeka na niego kilka sekund przy każdym pytaniu.
+ */
+export async function rozpoznajSasiedztwo(
+  d: Dzialka,
+  osm: OtoczenieOsm | null,
+  { ewidencja = true }: { ewidencja?: boolean } = {},
+): Promise<WynikSasiedztwa> {
+  const drogowe = new Set<string>();
+  const wolne = new Map<string, Sasiad>();
+  let bezUzytkow = 0;
+  let zbadane = 0;
+  let poKsztalcie = false;
   await Promise.all(
-    istotne.map(async (b) => {
+    istotneBoki(d).map(async (b) => {
       const glosy = await Promise.all(
         probki(b).map(async (p): Promise<{ s: Sasiedztwo; opis?: string }> => {
           const pp = doPuwg(d, p);
-          const [ew, dz] = await Promise.all([sprobuj(ewidencjaWPunkcie(pp)), sprobuj(dzialkaWPunkcie(pp))]);
+          const [ew, dz] = await Promise.all([
+            ewidencja ? sprobuj(ewidencjaWPunkcie(pp)) : null,
+            sprobuj(dzialkaWPunkcie(pp)),
+          ]);
           zbadane++;
-          const zUzytku = ew.ok && ew.dane ? sasiedztwoZUzytku(ew.dane.uzytki) : 'nieznane';
-          const id = (dz.ok && dz.dane?.id) || (ew.ok && ew.dane?.id) || '';
+          const zUzytku = ew?.ok && ew.dane ? sasiedztwoZUzytku(ew.dane.uzytki) : 'nieznane';
+          const id = (dz.ok && dz.dane?.id) || (ew?.ok && ew.dane?.id) || '';
           const obrys = dz.ok
             ? dz.dane?.obrysy[0]?.map((q) => ({ x: q.x - d.poczatek.x, y: q.y - d.poczatek.y }))
             : undefined;

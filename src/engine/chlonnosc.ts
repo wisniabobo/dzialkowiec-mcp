@@ -35,7 +35,7 @@ import {
   zielenNaDachu,
 } from './bilans.js';
 import { kalenica, najwyzejZDachem, przekroj, type WymogiDachu, zakresKata } from './dach.js';
-import { drugiScenariusz, ocenIstniejace, type StanIstniejacy, trakt } from './istniejace.js';
+import { drugiScenariusz, ocenIstniejace, ocenNadbudowe, type StanIstniejacy, trakt } from './istniejace.js';
 import { DOMYSLNA_LINIA_ZABUDOWY, obszarZabudowy, odsuniecie, WASKA_ODLEGLOSC, type WarunkiObszaru } from './obszar.js';
 import { cofnij } from './pietra.js';
 import { pasyScian, przylega, type ScianaWGranicy, scianyWGranicy, zestawyScian } from './plomba.js';
@@ -90,6 +90,8 @@ interface Zapytanie extends ZapytanieChlonnosci {
   /** Ściany sąsiadów stojące dokładnie w granicy działki. */
   sciany?: ScianaWGranicy[];
   uwagi?: string[];
+  /** Szereg na płytkiej działce: próbujemy też domów o mniejszej głębokości. */
+  waskiSzereg?: boolean;
 }
 
 /**
@@ -378,6 +380,10 @@ const RZUTY_DOMOW: Partial<Record<Zabudowa, [number, number][]>> = {
   ],
 };
 
+/** Głębokość oszczędnego domu w szeregu i odsunięcie od ulicy, przy którym auta stoją przed domami [m]. */
+const WASKI_SZEREG = 9;
+const AUTA_PRZED_DOMEM = 6.5;
+
 const typowyDom = (z: ZapytanieChlonnosci): number => z.rynek?.dom ?? (WZORCE.dom.nowe.powierzchnia[2] as number);
 
 /** Rzut domu o zadanej powierzchni użytkowej, w proporcji 5:4 i o głębokości 7–12 m. */
@@ -449,7 +455,8 @@ function rzutyDomow(z: Zapytanie, kondygnacje: number): [number, number][] {
         return [front, front < dl ? Math.min(13, Math.round(((dl * g) / front) * 10) / 10) : g];
       });
   }
-  return RZUTY_DOMOW[z.zabudowa] ?? [];
+  const typowe = RZUTY_DOMOW[z.zabudowa] ?? [];
+  return z.waskiSzereg ? [...typowe, [8 * SEGMENT, WASKI_SZEREG]] : typowe;
 }
 
 /** Obszar węższy z jednego końca rzędów: tędy pobiegnie droga, która łączy je z ulicą. */
@@ -1310,6 +1317,7 @@ export function policzChlonnosc(zapytanie: ZapytanieChlonnosci): Chlonnosc {
   const z = przygotuj(zapytanie);
   const wynik = dobierz(z);
   const stan = z.stan;
+  if (stan) stan.nadbudowa = ocenNadbudowe(stan, zapytanie.ustalenia, z.dzialka.powierzchnia);
   const los = stan && drugiScenariusz(stan);
   if (los) {
     // Obok „co da się dobudować” zawsze pada pytanie „a gdyby to rozebrać”, i odwrotnie, więc liczymy od razu oba.
@@ -1345,11 +1353,58 @@ function obaDachy(z: Zapytanie): ReturnType<typeof policz> {
   };
 }
 
+/** Największy dom, jaki proponujemy tylko po to, żeby spełnić najmniejszą intensywność [m² powierzchni użytkowej]. */
+const MAKS_DOM = 300;
+/**
+ * Przy „intensywności od 0,2” typowy dom na dużej działce jest za mały i łamie plan. Zamiast tylko to zgłosić, rysujemy
+ * dom dość duży, chyba że ktoś sam podał jego wielkość.
+ */
+function doNajmniejszejIntensywnosci(z: Zapytanie, w: Chlonnosc): Chlonnosc {
+  const min = z.ustalenia.minIntensywnosc;
+  if (z.zabudowa !== 'jednorodzinna' || min === undefined || z.zalozenia?.srednieMieszkanie) return w;
+  const zaMaly = (v: Wariant) => v.mieszkania === 1 && v.intensywnosc < min - 0.0005;
+  const v = w.warianty.find(zaMaly);
+  if (!v) return w;
+  const brakuje = (min - v.intensywnosc) * z.dzialka.powierzchnia;
+  const { pum, calkowita } = v.powierzchnie;
+  const srednieMieszkanie = Math.ceil((((calkowita + brakuje) * pum) / calkowita) * 1.03);
+  if (srednieMieszkanie > MAKS_DOM) return w;
+  const { warianty } = obaDachy({ ...z, zalozenia: { ...z.zalozenia, srednieMieszkanie, ileDomow: 1 } });
+  const dachem = (x: Wariant) => !!x.bryly[0]?.dach;
+  const wieksze = w.warianty.map((x) => {
+    const n = zaMaly(x) ? warianty.find((y) => !zaMaly(y) && dachem(y) === dachem(x)) : undefined;
+    return n ? { ...n, id: x.id, nazwa: x.nazwa } : x;
+  });
+  if (wieksze.every((x, i) => x === w.warianty[i])) return w;
+  return {
+    ...w,
+    warianty: wieksze,
+    uwagi: [
+      `Plan wymaga intensywności co najmniej ${pl(min, 2)}, więc jeden dom musi tu być większy od typowego: ok. ${pl(srednieMieszkanie)} m² powierzchni użytkowej.`,
+      ...w.uwagi,
+    ],
+  };
+}
+
 function dobierz(z: Zapytanie): Chlonnosc {
-  const { powody, ...w } = obaDachy(z);
+  const { powody, ...typowo } = obaDachy(z);
+  const w = doNajmniejszejIntensywnosci(z, typowo);
   // Sam wariant maksymalny nie wystarcza: to skrajność, a pytanie brzmi, co da się tu zbudować normalnie.
   const zwykle = (c: Chlonnosc) => c.warianty.some((v) => v.id !== 'MAKS');
   if (zwykle(w)) return w;
+  if (z.zabudowa === 'szeregowa' && z.ustalenia.liniaZabudowy === undefined) {
+    // Płytka działka: szereg trochę głębiej i węższy, a auta przed domami, wprost z ulicy.
+    const ustalenia = { ...z.ustalenia, liniaZabudowy: AUTA_PRZED_DOMEM };
+    const { powody: _, ...plytko } = obaDachy({ ...z, ustalenia, waskiSzereg: true });
+    if (zwykle(plytko))
+      return {
+        ...plytko,
+        uwagi: [
+          `Działka jest płytka, więc domy stoją ${pl(AUTA_PRZED_DOMEM, 1)} m od ulicy, a auta parkują przed nimi, z wjazdem wprost z niej. Każdy taki zjazd wymaga zgody zarządcy drogi (${przepis('DROGI', 'art. 29')}).`,
+          ...plytko.uwagi,
+        ],
+      };
+  }
   if (z.ustalenia.liniaZabudowy === undefined) {
     // 5 m od drogi to nasze założenie, a nie przepis. Zanim powiemy „nic się nie mieści”, próbujemy bliżej.
     const { powody: _, ...blizej } = obaDachy({
@@ -1470,6 +1525,8 @@ function policz(z: Zapytanie): Chlonnosc & { powody: Set<string> } {
   const rodzaj = RODZAJE[z.zabudowa];
   if (u.bezPodziemia && rodzaj.garaz)
     uwagi.push('Plan zakazuje kondygnacji podziemnych, więc wszystkie miejsca postojowe są na terenie.');
+  if (!rodzaj.garaz && wybor === 'podziemne')
+    uwagi.push('Garażu podziemnego pod tą zabudową program nie liczy, więc miejsca postojowe są na terenie.');
   if (rodzaj.garaz) {
     if (wybor !== 'naziemne') strategie.push({ p: 'podziemne', n: limity.kondygnacje, nazwa: 'Garaż podziemny' });
     if (wybor !== 'podziemne') strategie.push({ p: 'naziemne', n: limity.kondygnacje, nazwa: 'Parking na terenie' });
@@ -1498,7 +1555,7 @@ function policz(z: Zapytanie): Chlonnosc & { powody: Set<string> } {
       const minDzialka = u.minDzialka ?? NOWA_DZIALKA[z.zabudowa] ?? 0;
       strategie.push({ ...dom, nazwa: PO_PODZIALE, limity: { ...limity, minDzialka } });
       uwagi.push(
-        `Plan dopuszcza jeden dom na działce, więc więcej domów wymaga podziału: nowa działka od ${pl(minDzialka)} m²${u.minDzialka ? '' : ' (założenie, bo nie znam wielkości z planu)'}${u.minFront ? `, front od ${pl(u.minFront, 1)} m` : ''}. Zgodność podziału z planem potwierdza gmina.`,
+        `Plan dopuszcza jeden dom na działce, więc więcej domów wymaga podziału: nowa działka od ${pl(minDzialka)} m²${u.minDzialka ? '' : ' (założenie, bo nie znam wielkości z planu)'}${u.minFront ? `, front od ${pl(u.minFront, 1)} m` : ''}. Każda nowa działka musi mieć dostęp do drogi publicznej (${przepis('NIERUCHOMOSCI', 'art. 93 ust. 3')}), a gmina może naliczyć opłatę adiacencką, do 30% wzrostu wartości (art. 98a). Zgodność podziału z planem potwierdza urząd.`,
       );
     } else strategie.push({ ...dom, nazwa: jeden ? 'Jeden dom' : 'Układ domów' });
   }

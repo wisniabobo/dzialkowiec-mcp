@@ -6,7 +6,7 @@ import { kalenica, polacie, przekroj, stopnieDachu, type WymogiDachu, zakresKata
 import { ocenIstniejace } from '../src/engine/istniejace.js';
 import type { Bryla, BudynekIstniejacy, Ustalenia, Wariant, Zabudowa } from '../src/engine/typy.js';
 import { dzialkaZObrysow } from '../src/geo/dzialka.js';
-import { odleglosc, pole, prostokat } from '../src/geo/geometria.js';
+import { odleglosc, pole, prostokat, roznica } from '../src/geo/geometria.js';
 import { scenaWyniku } from '../src/render/scena.js';
 
 const W: WymogiDachu = { kat: [30, 45], okap: Number.POSITIVE_INFINITY, kalenica: 10, pelne: 9 };
@@ -137,7 +137,8 @@ describe('dom zgodny z planem, który każe mieć poddasze i dach 30–45°', ()
   });
 
   it('„II kondygnacje, a przy dachu stromym III w poddaszu”: liczy oba dachy, a płaskiemu nie dodaje piętra', () => {
-    const oba = licz(20, 25, 'jednorodzinna', {
+    // Na wąskiej działce typowy dom nie mieści się w dwóch kondygnacjach, więc liczy się każde piętro.
+    const oba = licz(16, 26, 'jednorodzinna', {
       ...MPZP,
       dach: 'dowolny',
       wysokosc: 9,
@@ -164,6 +165,41 @@ describe('dom zgodny z planem, który każe mieć poddasze i dach 30–45°', ()
   it('dach płaski z planu zostaje płaski', () => {
     for (const x of licz(25, 40, 'jednorodzinna', { ...MPZP, dach: 'plaski', pelneKondygnacje: 2 }).warianty)
       for (const b of x.bryly) expect(b.dach).toBeUndefined();
+  });
+});
+
+describe('najmniejsza intensywność z planu', () => {
+  const u: Ustalenia = { ...MPZP, minIntensywnosc: 0.2 };
+  it('na dużej działce rysuje dom większy od typowego i mówi dlaczego', () => {
+    const w = licz(28, 38, 'jednorodzinna', u, { zalozenia: { ileDomow: 1 } });
+    const v = pierwszy(w);
+    expect(v.intensywnosc).toBeGreaterThanOrEqual(0.1995);
+    expect(v.kontrole.filter((k) => k.status === 'niespełnione')).toEqual([]);
+    expect(w.uwagi[0]).toContain('co najmniej 0,2');
+  });
+  it('wielkość podana przez człowieka zostaje, a niezgodność jest zgłoszona', () => {
+    const w = licz(28, 38, 'jednorodzinna', u, { zalozenia: { ileDomow: 1, srednieMieszkanie: 110 } });
+    expect(pierwszy(w).powierzchnie.pum).toBeLessThan(125);
+    expect(pierwszy(w).kontrole.some((k) => k.status === 'niespełnione')).toBe(true);
+  });
+});
+
+describe('szereg na płytkiej działce', () => {
+  it('stoi głębiej, a auta wjeżdżają przed domy wprost z ulicy', () => {
+    const w = licz(53, 21, 'szeregowa', { zabudowa: 0.4, zielen: 0.3, kondygnacje: 3, miejscNaMieszkanie: 2 });
+    const v = pierwszy(w);
+    expect(v.mieszkania).toBeGreaterThanOrEqual(5);
+    expect(v.teren.parkingi.flatMap((p) => p.stanowiska)).toHaveLength(2 * v.mieszkania);
+    expect(v.kontrole.filter((k) => k.status === 'niespełnione')).toEqual([]);
+    expect(w.uwagi[0]).toContain('Działka jest płytka');
+    // Miejsca nie wychodzą poza działkę.
+    for (const p of v.teren.parkingi) expect(pole(roznica([p.manewrowa], w.dzialka.obrys))).toBeLessThan(0.1);
+  });
+  it('na zwykłej działce nic się nie zmienia: szereg 11 m', () => {
+    const v = pierwszy(
+      licz(53, 28, 'szeregowa', { zabudowa: 0.4, zielen: 0.3, kondygnacje: 3, miejscNaMieszkanie: 2 }),
+    );
+    expect(pole([bryla(v).rzut]) / 39).toBeCloseTo(11, 1);
   });
 });
 

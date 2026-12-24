@@ -41,6 +41,13 @@ export function adresZRejestru(dziennik: string, numer: string): string | undefi
   return adresyDziennika(krotki ? `${dziennik} z ${krotki[1]} r. poz. ${krotki[2]}` : numer)[0];
 }
 
+/** Strona aktu w dzienniku to pusty szkielet, który wypełnia dopiero przeglądarka. Plik leży obok, pod stałym adresem. */
+export function plikZeStronyDziennika(url: string): string | undefined {
+  const m = /^https?:\/\/([^/]+)\/(?:#\/)?legalact\/(\d{4})\/(\d{1,5})(?:\/|$)/i.exec(url);
+  const baza = DZIENNIKI.find(([, b]) => new URL(b).host === m?.[1]?.toLowerCase())?.[1];
+  return m && baza ? `${baza}/${m[2]}/${Number(m[3])}/akt.pdf` : undefined;
+}
+
 /**
  * Projekt uchwały wygląda jak uchwała, ale nie obowiązuje i bywa zmieniony przed głosowaniem. Uchwała ma numer
  * („XVI/312/19”), projekt ma kropki w jego miejscu albo stoi za zarządzeniem o skierowaniu pod obrady.

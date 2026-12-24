@@ -2,7 +2,7 @@ import type { Analiza, Teren } from '../analiza.js';
 import type { ProjektZDxf } from '../cad/projekt.js';
 import type { OdczytanaZasada, OdczytanyLimit, OdczytLimitow } from '../data/limity.js';
 import type { PlanOgolny, StanPlanistyczny, StrefaPog } from '../data/plany.js';
-import { niebudowlany } from '../data/symbole.js';
+import { drogaPubliczna, niebudowlany, tenSamSymbol } from '../data/symbole.js';
 import type { Transakcja } from '../data/transakcje.js';
 import { POZA_ZASIEGIEM, type Zagrozenie } from '../data/zagrozenia.js';
 import type { PrzedzialCeny } from '../engine/cena.js';
@@ -184,8 +184,20 @@ function opisTerenow({ mpzp }: StanPlanistyczny): string {
   const nazwa = (x: (typeof t)[number]) => (x.nazwa ? ` ${x.nazwa.charAt(0).toLowerCase()}${x.nazwa.slice(1)}` : '');
   const linie = mpzp.linie?.length ? ' Linie zabudowy z rysunku planu program uwzględnia sam.' : '';
   if (t.length === 1 && t[0]) return `Teren ${t[0].symbol}${nazwa(t[0])} (cała działka).${linie}`;
-  if (t.length > 1)
-    return `Działka leży w kilku terenach planu: ${t.map((x) => `${x.symbol}${nazwa(x)} ${proc(x.udzial)}`).join('; ')}. Do obliczeń program bierze ${mpzp.symbol}; inny wskaż parametrem symbol.${linie}`;
+  if (t.length > 1) {
+    // Kto nie zna symboli, bierze „8KDD 28%” za kolejny teren do zabudowania.
+    const obce = t.filter((x) => !tenSamSymbol(x.symbol, mpzp.symbol));
+    const drogi = obce.filter((x) => drogaPubliczna(x.symbol)).map((x) => x.symbol);
+    const inne = obce.filter((x) => !drogaPubliczna(x.symbol) && niebudowlany(x.symbol));
+    const wyjasnienie = [
+      drogi.length &&
+        ` ${drogi.join(', ')} to pas pod drogę publiczną: nie zabudujesz go, a przy podziale działki przechodzi na gminę za odszkodowaniem (${przepis('NIERUCHOMOSCI', 'art. 98')}).`,
+      ...inne.map((x) => ` ${x.symbol} to ${niebudowlany(x.symbol)}: tam budynku na ogół nie wolno stawiać.`),
+    ]
+      .filter(Boolean)
+      .join('');
+    return `Działka leży w kilku terenach planu: ${t.map((x) => `${x.symbol}${nazwa(x)} ${proc(x.udzial)}`).join('; ')}. Do obliczeń program bierze ${mpzp.symbol}; inny wskaż parametrem symbol.${wyjasnienie}${linie}`;
+  }
   return mpzp.symbol ? `Teren ${mpzp.symbol}.` : 'Symbolu terenu urząd nie podaje.';
 }
 

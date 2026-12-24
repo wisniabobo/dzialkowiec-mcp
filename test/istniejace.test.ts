@@ -4,7 +4,7 @@ import { niebudowlany, tenSamSymbol } from '../src/data/symbole.js';
 import { rysunekWektorowy } from '../src/data/tereny.js';
 import { plikiPortalu } from '../src/data/uchwala.js';
 import { policzChlonnosc, type ZapytanieChlonnosci } from '../src/engine/chlonnosc.js';
-import { ocenIstniejace } from '../src/engine/istniejace.js';
+import { ocenIstniejace, ocenNadbudowe } from '../src/engine/istniejace.js';
 import { przylega, scianyWGranicy } from '../src/engine/plomba.js';
 import { czescWTerenie, przedLinia, type StrefaPlanu } from '../src/engine/strefa.js';
 import type { BudynekIstniejacy, Ustalenia } from '../src/engine/typy.js';
@@ -13,6 +13,8 @@ import { odlegloscObszarow, type Pierscien, pole, prostokat, przeciecie } from '
 import { strefaPlanu } from '../src/licz.js';
 import { svgNaPng } from '../src/render/png.js';
 import { rysujRzut } from '../src/render/rzut.js';
+import { rozbieznosci } from '../src/server.js';
+import { opisZastanych } from '../src/tools/zastane.js';
 
 /** Działka z ulicą od południa. Początek układu wypada w jej środku, więc do obrysów dodajemy to samo przesunięcie. */
 const dzialka = (r: Pierscien): Dzialka => {
@@ -132,6 +134,24 @@ describe('budynki, które już stoją', () => {
     expect(w?.kontrole.find((k) => k.nazwa === 'Intensywność')?.opis).toContain('to, co już stoi');
     expect(obok.istniejace?.drugi).toMatchObject({ los: 'rozbiorka' });
     expect(obok.istniejace?.drugi?.uzytkowa).toBeGreaterThan(w?.powierzchnie.pum ?? 0);
+  });
+
+  it('nadbudowa: ile pięter mieści jeszcze plan i co ją zatrzymuje', () => {
+    const blok = stoi(d, prostokat(6, 6, 26, 18), { wielorodzinny: true, kondygnacje: 4, wysokosc: 13 });
+    const s = ocenIstniejace([blok], d);
+    if (!s) throw new Error('brak stanu');
+    const A = d.powierzchnia;
+    expect(ocenNadbudowe(s, { kondygnacje: 4, wysokosc: 15 }, A)).toMatchObject({ dodatkowe: 0, ogranicza: '4 kond.' });
+    expect(ocenNadbudowe(s, { kondygnacje: 8, wysokosc: 20 }, A)).toMatchObject({
+      dodatkowe: 2,
+      calkowita: 480,
+      ogranicza: 'wysokość 20 m',
+    });
+    expect(ocenNadbudowe(s, { kondygnacje: 8, intensywnosc: 1300 / A }, A)).toMatchObject({ dodatkowe: 1 });
+    // Bez limitu wysokości nie ma o czym mówić, a cudzego budynku nikt tu nie nadbuduje.
+    expect(ocenNadbudowe(s, { intensywnosc: 2 }, A)).toBeUndefined();
+    const wynik = licz(d, { kondygnacje: 4, zabudowa: 0.4 }, { istniejace: [blok] });
+    expect(opisZastanych(wynik).join(' ')).toContain('Nadbudowa: nie, budynek ma już 4 kond.');
   });
 
   it('gdy budynek zużył cały limit, wynik mówi to wprost', () => {
@@ -306,6 +326,23 @@ describe('rysunek działki', () => {
     expect(svg.match(/fill="#eceff1"/g)).toHaveLength(1);
     expect((await svgNaPng(svg)).subarray(1, 4).toString()).toBe('PNG');
   });
+
+  it('droga ciągnąca się kilometrami jest przycięta do kadru', async () => {
+    const droga = (y: number) => ({
+      linia: [
+        { x: -9000, y: y - 5200 },
+        { x: 0, y },
+        { x: 9000, y: y + 3100 },
+      ],
+      nazwa: 'Długa',
+      bufor: 6,
+      opis: 'droga Długa',
+    });
+    const svg = rysujRzut(d, { drogi: [droga(-30), droga(30)], szerokosc: 700 });
+    const liczby = [...svg.matchAll(/ d="([^"]+)"/g)].flatMap((m) => (m[1] as string).match(/-?\d+(?:\.\d+)?/g) ?? []);
+    expect(Math.max(...liczby.map((x) => Math.abs(Number(x))))).toBeLessThan(2000);
+    expect((await svgNaPng(svg)).subarray(1, 4).toString()).toBe('PNG');
+  });
 });
 
 describe('gminne serwisy z planami', () => {
@@ -397,5 +434,17 @@ describe('gminne serwisy z planami', () => {
     expect(pytania).toEqual(['https://prawomiejscowe.example.com/api/documents/1/details/23/null']);
     // Zwykła strona urzędu z podobnym adresem nie jest tym portalem.
     expect(await plikiPortalu(strona, '<html>BIP</html>', pobierz)).toBeNull();
+  });
+});
+
+describe('czat i program czytają tę samą uchwałę', () => {
+  it('różne liczby trafiają do wyniku jako rzecz do sprawdzenia', () => {
+    const r = rozbieznosci({ wysokosc: 15, zabudowa: 0.6, kondygnacje: 4 }, { wysokosc: 12, zabudowa: 0.6 });
+    expect(r).toEqual(['wysokość: podano 15 m, program odczytał z uchwały 12 m']);
+    expect(rozbieznosci({ wysokosc: 15 }, { wysokosc: 15.05 })).toEqual([]);
+  });
+  it('zieleń urządzona nie udaje powierzchni biologicznie czynnej', () => {
+    expect(rozbieznosci({ zielen: 0.2 }, { wysokosc: 15, zabudowa: 0.6 }).join()).toContain('Zieleń urządzona');
+    expect(rozbieznosci({ zielen: 0.2 }, {})).toEqual([]);
   });
 });

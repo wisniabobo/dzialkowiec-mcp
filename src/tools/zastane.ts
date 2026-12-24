@@ -37,6 +37,13 @@ export function opisZastanych(c: Chlonnosc): string[] {
     wynik.push(
       `Zostaje: ${nazwy(zostaja)}. Zabiera ${proc(s.zostaje.zabudowa / A)} działki i intensywność ${pl(s.zostaje.calkowita / A, 2)}${s.niepelne ? ' (co najmniej, bo nie znamy wszystkich kondygnacji)' : ''}; ${c.warianty.length ? 'warianty pokazują, co da się dobudować obok' : 'obok nic nowego się nie mieści'}.`,
     );
+  const n = s.nadbudowa;
+  if (n)
+    wynik.push(
+      n.dodatkowe
+        ? `Nadbudowa: limity planu mieszczą jeszcze ${n.dodatkowe} kond. (ok. ${pl(n.calkowita)} m² powierzchni całkowitej, dalej zatrzymuje ${n.ogranicza}). Czy udźwigną to ściany i fundamenty, oceni konstruktor.`
+        : `Nadbudowa: nie, budynek ma już ${n.stoi} kond., a plan zatrzymuje dalej ${n.ogranicza}.`,
+    );
   if (znikaja.length) {
     const roznica = nowy ? uzytkowa(nowy.powierzchnie) - s.uzytkowa : 0;
     wynik.push(

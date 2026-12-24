@@ -152,6 +152,11 @@ const arabskie = (t: string): string =>
     return n ? String(n) : r;
   });
 
+/** Budynek stanie w „strefie zabudowy”, więc zapis dla niej jest zapisem dla niego, a ten „poza strefą zabudowy” nie. */
+const POZA_STREFA_ZABUDOWY = /poza stref\S* zabudowy/i;
+const bezStrefyZabudowy = (t: string): string =>
+  t.replace(/w stref\S* zabudowy(?! (?:śród|usług|mieszk))/gi, 'pod zabudowę');
+
 const INNY_LIMIT = pl(/intensywnoś|biologicznie|powierzchni\w* zabudow|wysokoś|kondygnacj|miejsc|stanowisk/i);
 /** „4) maksymalną wysokość: a) dla budynków mieszkalnych: – w terenach MW.1–MW.9: 16 m”: szukane słowo bywa dwa piętra wyżej. */
 function nadTerminem(nad: string[], termin: RegExp): string {
@@ -244,7 +249,11 @@ export function limityZTekstu(
   ): Kandydat[] =>
     lista.flatMap((p): Kandydat[] => {
       // Numer punktu to nie wartość: „1) rozbudowy” pod „zwiększenie intensywności zabudowy poprzez:”.
-      const caly = bezWyjatku(p.tekst.replace(/^\s*(?:\d{1,2}[a-z]?|[a-z]{1,2})\)\s*/, '').replace(Z_PODDASZEM, ''));
+      const caly = bezWyjatku(
+        bezStrefyZabudowy(p.tekst)
+          .replace(/^\s*(?:\d{1,2}[a-z]?|[a-z]{1,2})\)\s*/, '')
+          .replace(Z_PODDASZEM, ''),
+      );
       const wlasny = termin.exec(caly);
       const rodzic = wlasny ? '' : nadTerminem(p.nad, termin);
       const zGory = !wlasny && !!rodzic;
@@ -277,6 +286,7 @@ export function limityZTekstu(
         const przed = t
           .slice(wszystkie[i - 1]?.do ?? 0, q.od)
           .replace(/(?:poniżej|powyżej) (?:\S+ )?terenu/gi, 'terenu');
+        if (POZA_STREFA_ZABUDOWY.test(przed)) return [];
         const kontekst = `${podziel(przed, i === 0)[1]}${podziel(t.slice(q.do, wszystkie[i + 1]?.od), false, !wszystkie[i + 1])[0]}`;
         if (symbol && NAZWANY_TEREN.test(kontekst) && !moj(kontekst)) return [];
         const metry = /^[\d.,\s]+(?:m²|m2|m kw|ha\b)/i.test(t.slice(q.od));

@@ -76,6 +76,8 @@ interface ModulParkingu {
 const S = WT.STANOWISKO;
 /** Jak daleko za krawędzią drogi manewrowej sprawdzamy, czy da się do niej dojechać [m]. */
 const PRZED = 1.6;
+/** Miejsce przed domem oddalone od ulicy najwyżej tyle ma wjazd wprost z niej [m]. */
+const WPROST_Z_ULICY = 3;
 const przesun = (r: Pierscien, x: number, y: number): Pierscien => r.map((p) => ({ x: p.x + x, y: p.y + y }));
 const obrocModul = (m: ModulParkingu): ModulParkingu => {
   // Zamiana osi (x, y) → (y, x) z odwróceniem kolejności, żeby zachować kierunek obrysu.
@@ -629,6 +631,8 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
 
   let naziemne = 0;
   const bezPodjazdu: number[] = [];
+  /** Miejsca z wjazdem wprost z ulicy: nie trzeba do nich prowadzić drogi po działce. */
+  const wprost = new Set<GrupaMiejsc>();
   /** Do których domów należy grupa miejsc: gdy nie da się do niej dojechać, te domy też odpadają. */
   const przyDomu = new Map<GrupaMiejsc, number>();
   if (rodzaj.ciagly) {
@@ -685,9 +689,35 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
         const k = odDrogi[g.indeks({ x: (srodek.minX + srodek.maxX) / 2, y: (srodek.minY + srodek.maxY) / 2 })] ?? 1e6;
         return w / wszystko - Math.min(k, 1e4) * 1e-5;
       };
+      const zmieszczone = (q: GrupaMiejsc) =>
+        q.stanowiska.filter((s) => pole(bez(przeciecie([s], dzialka), budynki)) > 12.4);
+      /** Miejsca tuż przy ulicy: auto wjeżdża wprost z niej, więc droga wewnętrzna jest zbędna. */
+      const zUlicy = [true, false].flatMap((gora) => {
+        const { stanowiska } = strona(gora);
+        const daleko = Math.max(
+          ...stanowiska.map((s) => Math.min(...drogi.flatMap((l) => s.map((p) => odlegloscOdLinii(p, l))))),
+        );
+        if (!(daleko <= WPROST_Z_ULICY)) return [];
+        const y = ramka(stanowiska.flat());
+        const [doUlicy] = przeciecie(
+          [
+            gora
+              ? prostokat(r.minX, y.minY, r.maxX, y.maxY + WPROST_Z_ULICY)
+              : prostokat(r.minX, y.minY - WPROST_Z_ULICY, r.maxX, y.maxY),
+          ],
+          dzialka,
+        );
+        const grupa = doUlicy && { stanowiska, manewrowa: doUlicy };
+        return grupa && zmieszczone(grupa).length === stanowiska.length ? [grupa] : [];
+      })[0];
+      if (zUlicy) {
+        dodaj(zUlicy, numer);
+        wprost.add(zUlicy);
+        continue;
+      }
       const [gorny, dolny] = [strona(true), strona(false)];
       const q = ocena(gorny) >= ocena(dolny) ? gorny : dolny;
-      const mieszcza = q.stanowiska.filter((s) => pole(bez(przeciecie([s], dzialka), budynki)) > 12.4);
+      const mieszcza = zmieszczone(q);
       if (mieszcza.length) {
         dodaj({ ...q, stanowiska: mieszcza }, numer);
       } else {
@@ -736,6 +766,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   const jezdnie: Obszar = [];
   const zrodla = new Set(zrodlaJazdy(osie));
   for (const t of cele) {
+    if (t.grupa && wprost.has(t.grupa)) continue;
     const { d: dist, skad } = g.odleglosci(zrodla, osie);
     const cel = najblizszePole(dist, t.r);
     if (cel < 0 && place.includes(t.r)) braki.push('dojazd ciężarówek do placu przy dokach');

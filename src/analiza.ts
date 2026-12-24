@@ -9,7 +9,7 @@ import { limityZTekstu, type OdczytLimitow } from './data/limity.js';
 import { pobierzOtoczenie } from './data/osm.js';
 import { doPamieci, zPamieci } from './data/pamiec.js';
 import { dokumentyAktu, type StanPlanistyczny, stanPlanistyczny, uchwalyPlanu } from './data/plany.js';
-import { rozpoznajSasiedztwo } from './data/sasiedztwo.js';
+import { rozpoznajSasiedztwo, uprzedzSasiadow } from './data/sasiedztwo.js';
 import { type ZnalezioneZapisy, znajdzZapisy } from './data/uchwala.js';
 import { type DzialkaEwid, dzialkaWPunkcie, dzialkiPoId, dzialkiPoNazwie, podzialyDzialki } from './data/uldk.js';
 import { rozbijObreb, rozwinWybor, skrocDzialki, type Wybor } from './data/wybor.js';
@@ -221,12 +221,16 @@ async function wczytajTeren(ewid: DzialkaEwid[], brak: string[]): Promise<Teren>
   const czesci = kompleksy(dzialka);
   const { dlugosc, szerokosc } = zPuwg92(srodekPuwg(dzialka));
   const badane = przekroj(ewid, MAKS_EWIDENCJI);
+  const poczatek = Date.now();
   const [ew, osm, budynki, oLukach] = await Promise.all([
     Promise.all(badane.map((e) => sprobuj(ewidencjaWPunkcie(srodekPuwg(dzialkaZObrysow(e.obrysy)))))),
     sprobuj(pobierzOtoczenie(dzialka)),
     sprobuj(budynkiZKraju(dzialka)),
     luki(dzialka, czesci),
+    uprzedzSasiadow(dzialka),
   ]);
+  // Powiat, który po kilku sekundach nie odpowiedział o samej działce, nie odpowie też o sąsiednich.
+  const powiatMilczy = Date.now() - poczatek > 4000 && ew.every((e) => !e.ok || !e.dane);
   const uwagi: string[] = [];
   if (brak.length) uwagi.push(`Nie ma w ewidencji: ${skrocDzialki(brak)}. Policzono bez nich, więc sprawdź numery.`);
   let otoczenie = osm.ok ? osm.dane : null;
@@ -244,7 +248,7 @@ async function wczytajTeren(ewid: DzialkaEwid[], brak: string[]): Promise<Teren>
     );
   }
   const [s] = await Promise.all([
-    rozpoznajSasiedztwo(dzialka, otoczenie),
+    rozpoznajSasiedztwo(dzialka, otoczenie, { ewidencja: !powiatMilczy }),
     otoczenie && opiszBudynki(dzialka, otoczenie),
   ]);
   uwagi.push(...s.uwagi, ...oLukach);

@@ -10,7 +10,7 @@ import { rysunekPlanu, type StanPlanistyczny } from './data/plany.js';
 import { pobierzPubliczny } from './data/publiczny.js';
 import { numeryStron, STRON_NARAZ, stronySkanu } from './data/skan.js';
 import { pobierzTransakcje, type Transakcja } from './data/transakcje.js';
-import { stronyTerenu, znajdzZapisy } from './data/uchwala.js';
+import { pobieraneUchwaly, stronyTerenu, znajdzZapisy } from './data/uchwala.js';
 import { KATEGORIE, type Kategoria } from './data/zagrozenia.js';
 import { CYTAT_O_CENIE, cenaGruntuDlaInwestora, przedzialCeny } from './engine/cena.js';
 import type { Ustalenia, Zabudowa } from './engine/typy.js';
@@ -205,6 +205,32 @@ async function limityBezPodania(
   };
 }
 
+const metry = (v: number) => `${T.pl(v, 2)} m`;
+const LICZBY: [keyof Ustalenia, string, (v: number) => string][] = [
+  ['intensywnosc', 'intensywność', (v) => T.pl(v, 2)],
+  ['zabudowa', 'powierzchnia zabudowy', T.proc],
+  ['zielen', 'powierzchnia biologicznie czynna', T.proc],
+  ['wysokosc', 'wysokość', metry],
+  ['kondygnacje', 'kondygnacje', String],
+  ['miejscNaMieszkanie', 'miejsca na mieszkanie', (v) => T.pl(v, 2)],
+  ['miejscNa100m2', 'miejsca na 100 m²', (v) => T.pl(v, 2)],
+  ['okap', 'okap', metry],
+];
+/** Czat i program czytają tę samą uchwałę osobno. Gdy wychodzą im różne liczby, ktoś się pomylił i trzeba to powiedzieć. */
+export function rozbieznosci(podane: Ustalenia, zPlanu: Ustalenia): string[] {
+  const rozne = LICZBY.flatMap(([k, nazwa, zapis]) => {
+    const [a, b] = [podane[k], zPlanu[k]];
+    return typeof a === 'number' && typeof b === 'number' && Math.abs(a - b) > 0.01 * Math.max(a, b)
+      ? [`${nazwa}: podano ${zapis(a)}, program odczytał z uchwały ${zapis(b)}`]
+      : [];
+  });
+  if (podane.zielen !== undefined && zPlanu.zielen === undefined && Object.keys(zPlanu).length > 1)
+    rozne.push(
+      `powierzchnia biologicznie czynna: podano ${T.proc(podane.zielen)}, a program jej w uchwale nie znalazł. „Zieleń urządzona” to nie to samo; bez zapisu planu obowiązuje minimum z przepisów`,
+    );
+  return rozne;
+}
+
 /** Czego nie podano w rozmowie, a jest w uchwale: te limity też wiążą, więc nie wolno ich pominąć. */
 async function dolozZUchwaly(
   t: A.Teren,
@@ -222,12 +248,14 @@ async function dolozZUchwaly(
   if (podane.miejscNa100m2 !== undefined) delete nowe.miejscNaMieszkanie;
   if (podane.miejscNaMieszkanie !== undefined) delete nowe.miejscNa100m2;
   const ile = Object.keys(nowe).length;
+  const rozne = rozbieznosci(podane, zPlanu);
   return {
     ustalenia: { ...nowe, ...podane },
     opis: [
       'podane w rozmowie',
       z && ile > 0 && `resztę dołożono z uchwały dla terenu ${z.symbol} (${z.url}); podany parametr ma pierwszeństwo`,
       z?.zakaz && `UWAGA: uchwała zakazuje tu stawiania budynków: „${z.zakaz}”`,
+      rozne.length && `DO SPRAWDZENIA w tekście uchwały: ${rozne.join('; ')}`,
     ]
       .filter(Boolean)
       .join('; '),
@@ -269,6 +297,16 @@ interface Przepis {
   parametry: Parametry;
   ustalenia: Ustalenia;
   zrodlo?: string;
+}
+
+/**
+ * Uchwała potrafi mieć 30 MB i iść z serwera urzędu pół minuty, więc pobieramy ją, zanim czat o nią poprosi.
+ * Najwyżej dwie naraz, żeby wspólny serwer nie zapchał się plikami.
+ */
+function uprzedzUchwale(p: StanPlanistyczny, lista: A.ZrodloUchwaly[]): void {
+  const { symbol, jest } = p.mpzp;
+  if (!symbol || jest === false || !lista.length || pobieraneUchwaly() >= 2) return;
+  void A.zapisyTerenu(lista, symbol).catch(() => undefined);
 }
 
 export async function rzutPng(a: A.Analiza, wariant = 0, szerokosc = 760): Promise<Buffer> {
@@ -451,6 +489,7 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
         czytaj.then(A.uchwaly),
         czytaj.then((x) => (x.mpzp.rysunek && !x.mpzp.symbol ? sprobuj(rysunekPlanu(t.dzialka)) : null)),
       ]);
+      uprzedzUchwale(plan, uchwaly);
       const w = tekst(
         T.opisDzialki(t),
         '',
@@ -593,7 +632,11 @@ export function utworzSerwer(o: OpcjeSerwera): McpServer {
       const t = await znajdz(p.dzialka);
       const a = await policzDla(t, p);
       const w = tekst(T.opisChlonnosci(a), t.uwagi.length > 0 && `Dane: ${t.uwagi.join(' ')}`);
-      if (p.rysunek && a.wynik.warianty.length) w.content.push(obraz(await rzutPng(a)));
+      if (p.rysunek && a.wynik.warianty.length) {
+        // Obliczenia są ważniejsze od obrazka: gdy rysunek się nie uda, liczby i tak mają dotrzeć.
+        const png = await rzutPng(a).catch((e: unknown) => console.error(e));
+        if (png) w.content.push(obraz(png));
+      }
       w._meta = { scena: zbudujScene(a), zapytanie: p };
       return w;
     }),

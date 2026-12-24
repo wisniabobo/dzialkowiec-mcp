@@ -21,6 +21,7 @@ const GRUPY: Record<string, string> = {
   '12': 'powiat, użytkowanie wieczyste',
   '13': 'województwo',
   '14': 'województwo, użytkowanie wieczyste',
+  '15': 'inny podmiot, na przykład spółka',
 };
 
 export const UZYTKI: Record<string, string> = {

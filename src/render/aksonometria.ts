@@ -1,4 +1,13 @@
-import { type Obszar, type Pierscien, type Punkt, prostokat, suma, wewnatrz } from '../geo/geometria.js';
+import {
+  type Obszar,
+  type Pierscien,
+  type Punkt,
+  prostokat,
+  przytnijLinie,
+  ramka,
+  suma,
+  wewnatrz,
+} from '../geo/geometria.js';
 import type { Linia, Scena, ScenaWariantu, XY } from './scena.js';
 
 /**
@@ -105,8 +114,14 @@ export function aksonometria(s: Scena, numer = 0, o: OpcjeAksonometrii = {}): st
   const naLinie = (x: Obszar): Linia[] => x.map((r) => r.map((t): XY => [t.x, t.y]));
 
   const c: string[] = [];
-  for (const t of s.drogi) {
-    const pas = wstega(t.l, 6);
+  // Tylko drogi przy działce: rasteryzator wywraca się na kształtach daleko poza rysunkiem.
+  const r = ramka(naPunkty(obrys));
+  const blisko = { minX: r.minX - 80, maxX: r.maxX + 80, minY: r.minY - 80, maxY: r.maxY + 80 };
+  for (const l of s.drogi.flatMap((t) => przytnijLinie(naPunkty(t.l), blisko))) {
+    const pas = wstega(
+      l.map((t): XY => [t.x, t.y]),
+      6,
+    );
     c.push(poly(naLinie(suma(pas.map(naPunkty))), BARWY_BRYL.droga));
   }
   c.push(poly(s.obrys, BARWY_BRYL.trawa, 'fill-rule="evenodd"'));

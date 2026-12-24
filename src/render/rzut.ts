@@ -9,6 +9,7 @@ import {
   type Pierscien,
   type Prostokat,
   type Punkt,
+  przytnijLinie,
   punktWewnetrzny,
   ramka,
 } from '../geo/geometria.js';
@@ -108,6 +109,7 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
     const r = ramka(l);
     return r.maxX > x0 - zapas && r.minX < x0 + szer + zapas && r.maxY > y1 - wys - zapas && r.minY < y1 + zapas;
   };
+  const kadr = { minX: x0 - 10, maxX: x0 + szer + 10, minY: y1 - wys - 10, maxY: y1 + 10 };
   const drogi = (o.drogi ?? []).filter((r) => wKadrze(r.linia, 3));
   const c: string[] = [];
   const tekst = (p: { x: number; y: number }, t: string, r: number, extra = '') =>
@@ -130,9 +132,9 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
   };
 
   // Otoczenie
-  for (const r of drogi)
+  for (const l of drogi.flatMap((r) => przytnijLinie(r.linia, kadr)))
     c.push(
-      `<path d="${linia(r.linia)}" fill="none" stroke="${BARWY.droga}" stroke-width="${f(6 * s)}" stroke-linecap="round" stroke-linejoin="round"/>`,
+      `<path d="${linia(l)}" fill="none" stroke="${BARWY.droga}" stroke-width="${f(6 * s)}" stroke-linecap="round" stroke-linejoin="round"/>`,
     );
   for (const r of drogi) {
     const p = najdluzszyWidoczny(r.linia, { x0, y1, szer, wys });
@@ -203,7 +205,7 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
     c.push(
       `<path d="${sciezka(o.obszarZabudowy)}" fill="none" stroke="${BARWY.czerwien}" stroke-width="1.1" stroke-dasharray="4 3"/>`,
     );
-  for (const l of (o.linie ?? []).filter((x) => wKadrze(x)))
+  for (const l of (o.linie ?? []).flatMap((x) => przytnijLinie(x, kadr)))
     c.push(`<path d="${linia(l)}" fill="none" stroke="${BARWY.czerwien}" stroke-width="1.8"/>`);
   for (const q of (o.istniejace ?? []).filter((x) => x.zostaje || !w)) {
     const r = ramka(q.rzut.flat());

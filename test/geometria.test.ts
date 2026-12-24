@@ -10,6 +10,7 @@ import {
   promien,
   prostokat,
   przedzialyPasa,
+  przytnijLinie,
   roznica,
   wewnatrz,
   zmiesciKwadrat,
@@ -152,5 +153,47 @@ describe('odtwarzanie obrysów z obrazu', () => {
     const g = wygladz(r as { x: number; y: number }[], 2);
     expect(g.length).toBeLessThanOrEqual(6);
     expect(Math.abs(polePierscienia(g) - polePierscienia(wierzcholki))).toBeLessThan(400);
+  });
+});
+
+describe('linie przycięte do kadru', () => {
+  const kadr = { minX: 0, minY: 0, maxX: 100, maxY: 50 };
+  it('zostawia tylko widoczne części, także gdy droga wychodzi i wraca', () => {
+    const [a, b] = przytnijLinie(
+      [
+        { x: -5000, y: 25 },
+        { x: 50, y: 25 },
+        { x: 50, y: 900 },
+        { x: 80, y: 900 },
+        { x: 80, y: -3000 },
+      ],
+      kadr,
+    );
+    expect(a).toEqual([
+      { x: 0, y: 25 },
+      { x: 50, y: 25 },
+      { x: 50, y: 50 },
+    ]);
+    expect(b).toEqual([
+      { x: 80, y: 50 },
+      { x: 80, y: 0 },
+    ]);
+  });
+  it('linia w całości poza kadrem znika, a w środku zostaje bez zmian', () => {
+    expect(
+      przytnijLinie(
+        [
+          { x: -10, y: -10 },
+          { x: 200, y: -10 },
+        ],
+        kadr,
+      ),
+    ).toEqual([]);
+    const l = [
+      { x: 1, y: 1 },
+      { x: 5, y: 9 },
+      { x: 7, y: 3 },
+    ];
+    expect(przytnijLinie(l, kadr)).toEqual([l]);
   });
 });

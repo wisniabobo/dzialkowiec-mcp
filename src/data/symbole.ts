@@ -21,6 +21,10 @@ export const niebudowlany = (symbol: string | undefined): string | undefined =>
 export const drogaWPlanie = (symbol: string): boolean =>
   /^(KD|KU|KL|KZ|KG|KW|KJ|KPJ)/.test(litery(symbol)) && !/^(KDP(?!J)|KDR|KDK)/.test(litery(symbol));
 
+/** Droga publiczna: jej terenu się nie zabuduje, a własność przechodzi z czasem na gminę. */
+export const drogaPubliczna = (symbol: string): boolean =>
+  drogaWPlanie(symbol) && !/^(KDW|KW|KPJ|KDPJ|KDX)/.test(litery(symbol));
+
 /** „12 MW/U” i „12MW/U” to ten sam teren: urząd i uchwała różnie stawiają spacje, kropki i kreski. */
 export const tenSamSymbol = (a: string | undefined, b: string | undefined): boolean => {
   const czysty = (s = '') => s.replace(/[^\dA-Za-z]/g, '').toUpperCase();
