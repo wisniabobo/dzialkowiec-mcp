@@ -1,5 +1,6 @@
 import earcut from 'earcut';
 import type { Analiza } from '../analiza.js';
+import { type Punkt3, polacie } from '../engine/dach.js';
 import { pietra } from '../engine/pietra.js';
 import type { Wariant } from '../engine/typy.js';
 import { type Obszar, type Pierscien, type Punkt, polePierscienia } from '../geo/geometria.js';
@@ -16,6 +17,7 @@ interface Siatka {
 const MATERIALY: Record<string, [number, number, number, number]> = {
   teren: [0.72, 0.82, 0.62, 1],
   budynek: [0.96, 0.96, 0.95, 1],
+  dach: [0.55, 0.35, 0.29, 1],
   sasiad: [0.75, 0.78, 0.8, 1],
   asfalt: [0.55, 0.59, 0.62, 1],
   miejsce: [0.85, 0.87, 0.89, 1],
@@ -60,6 +62,24 @@ class Budowniczy {
     }
     if (!q.xyz.length) this.siatki.pop();
   }
+  /** Płaskie ściany w przestrzeni, każda widziana od zewnątrz przeciwnie do ruchu wskazówek zegara. */
+  sciany(nazwa: string, material: string, sciany: Punkt3[][]): void {
+    const q = this.s(nazwa, material);
+    for (const s of sciany)
+      for (let i = 1; i + 1 < s.length; i++) {
+        const [a, b, c] = [s[0], s[i], s[i + 1]].map((p) => [(p as Punkt3).x, (p as Punkt3).z, -(p as Punkt3).y]) as [
+          number[],
+          number[],
+          number[],
+        ];
+        const [u, v] = [b, c].map((p) => p.map((x, k) => x - (a[k] as number))) as [number[], number[]];
+        const [u0, u1, u2, v0, v1, v2] = [...u, ...v] as [number, number, number, number, number, number];
+        const n = [u1 * v2 - u2 * v1, u2 * v0 - u0 * v2, u0 * v1 - u1 * v0];
+        const L = Math.hypot(...n) || 1;
+        q.xyz.push(...a, ...b, ...c);
+        for (let k = 0; k < 3; k++) q.normalne.push(...n.map((x) => x / L));
+      }
+  }
 }
 
 export function glb(a: Analiza, w: Wariant | undefined, podpis = zastrzezenie()): Buffer {
@@ -75,6 +95,11 @@ export function glb(a: Analiza, w: Wariant | undefined, podpis = zastrzezenie())
     pietra(q).forEach((p, k) => {
       b.bryla(`Budynek ${i + 1}, kondygnacja ${k + 1}`, 'budynek', [p.rzut], p.z0, p.z1);
     });
+    if (q.dach) {
+      const { polacie: dwie, szczyty } = polacie(q.rzut, q.dach.okap, q.wysokosc);
+      b.sciany(`Budynek ${i + 1}, dach`, 'dach', dwie);
+      b.sciany(`Budynek ${i + 1}, szczyty`, 'budynek', szczyty);
+    }
     if (q.zielonyDach) b.bryla(`Budynek ${i + 1}, zielony dach`, 'teren', [q.rzut], q.wysokosc, q.wysokosc + 0.15);
   });
   const t = w?.teren;

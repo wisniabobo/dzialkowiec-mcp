@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import type { Analiza } from '../analiza.js';
+import { type Punkt3, polacie } from '../engine/dach.js';
 import { pietra } from '../engine/pietra.js';
-import type { Wariant } from '../engine/typy.js';
+import type { Bryla, Wariant } from '../engine/typy.js';
 import { type Pierscien, polePierscienia } from '../geo/geometria.js';
 import { zastrzezenie } from '../tools/podpis.js';
 import { WERSJA } from '../zasoby.js';
@@ -83,6 +84,22 @@ export function ifc(a: Analiza, w: Wariant | undefined, podpis = zastrzezenie())
     const rep = e(`IFCSHAPEREPRESENTATION(${bryly},'Body','SweptSolid',(${wyc}))`);
     return e(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`);
   };
+  /** Bryła z trójkątów: dach ma skosy, których nie da się wyciągnąć z rzutu. */
+  const zTrojkatow = (sciany: Punkt3[][], z0: number): string => {
+    const punkty: string[] = [];
+    const nr = (p: Punkt3): number => {
+      const s = `(${r(p.x)},${r(p.y)},${r(p.z - z0)})`;
+      const i = punkty.indexOf(s);
+      return i >= 0 ? i + 1 : punkty.push(s);
+    };
+    const trojkaty = sciany.flatMap((s) =>
+      s.slice(2).map((_, i) => `(${[s[0], s[i + 1], s[i + 2]].map((p) => nr(p as Punkt3)).join(',')})`),
+    );
+    const lista = e(`IFCCARTESIANPOINTLIST3D((${punkty.join(',')}))`);
+    const siatka = e(`IFCTRIANGULATEDFACESET(${lista},$,.T.,(${trojkaty.join(',')}),$)`);
+    const rep = e(`IFCSHAPEREPRESENTATION(${bryly},'Body','Tessellation',(${siatka}))`);
+    return e(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`);
+  };
   const ilosci = (element: string, nazwaZestawu: string, pola: [string, 'AREA' | 'LENGTH' | 'COUNT', number][]) => {
     const q = pola.map(([n, typ, v]) =>
       typ === 'COUNT'
@@ -115,6 +132,14 @@ export function ifc(a: Analiza, w: Wariant | undefined, podpis = zastrzezenie())
     .filter((o) => polePierscienia(o) > 1)
     .map((o) => element('Teren działki', mTeren, bryla(o, 0.1, -0.1), 'teren'));
 
+  const dachIfc = (b: Bryla, m: string, z: number): string => {
+    const { polacie: dwie, szczyty } = polacie(b.rzut, b.dach?.okap ?? 0, b.wysokosc);
+    const spod = [...b.rzut].reverse().map((p) => ({ ...p, z: b.dach?.okap ?? 0 }));
+    const ksztalt = zTrojkatow([...dwie, ...szczyty, spod], z);
+    return e(
+      `IFCROOF('${guid()}',${hist},${t(`Dach dwuspadowy ${Math.round(b.dach?.kat ?? 0)}°`)},$,$,${m},${ksztalt},$,.GABLE_ROOF.)`,
+    );
+  };
   const budynki = (w?.bryly ?? []).map((b, i) => {
     const m = miejsce(mTeren);
     const bud = e(`IFCBUILDING('${guid()}',${hist},${t(`Budynek ${i + 1}`)},$,$,${m},$,$,.ELEMENT.,$,$,$)`);
@@ -122,15 +147,18 @@ export function ifc(a: Analiza, w: Wariant | undefined, podpis = zastrzezenie())
     const kond = pietra(b).map(({ rzut }, k) => {
       const z = b.cokol + k * hk;
       const mk = miejsce(m, z);
-      const s = e(
-        `IFCBUILDINGSTOREY('${guid()}',${hist},${t(k === 0 ? 'Parter' : `Piętro ${k}`)},$,$,${mk},$,$,.ELEMENT.,${r(z)})`,
-      );
-      const el = element(`Kondygnacja ${k + 1}`, mk, bryla(rzut, hk), 'bryła kondygnacji');
+      const ostatnia = k === b.kondygnacje - 1;
+      const naPoddaszu = ostatnia && !!b.dach?.poddasze;
+      const nazwaKondygnacji = naPoddaszu ? 'Poddasze' : k === 0 ? 'Parter' : `Piętro ${k}`;
+      const s = e(`IFCBUILDINGSTOREY('${guid()}',${hist},${t(nazwaKondygnacji)},$,$,${mk},$,$,.ELEMENT.,${r(z)})`);
+      // Na poddaszu ze ścian zostaje ścianka kolankowa, a resztę bryły zamyka dach.
+      const wys = b.dach && ostatnia ? Math.max(0.05, b.dach.okap - z) : hk;
+      const el = element(`Kondygnacja ${k + 1}`, mk, bryla(rzut, wys), 'bryła kondygnacji');
       ilosci(el, 'BaseQuantities', [
         ['GrossFloorArea', 'AREA', polePierscienia(rzut)],
-        ['Height', 'LENGTH', hk],
+        ['Height', 'LENGTH', wys],
       ]);
-      zawiera(s, [el]);
+      zawiera(s, [el, ...(b.dach && ostatnia ? [dachIfc(b, mk, z)] : [])]);
       return s;
     });
     zloz(bud, kond);

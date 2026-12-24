@@ -1,5 +1,6 @@
 import type { Obszar } from '../geo/geometria.js';
 import * as WT from '../law/wt.js';
+import { type Przekroj, przekroj, type WymogiDachu } from './dach.js';
 import { type DaneBryly, daneBryly, liczbaKlatek, MODEL, powierzchnieBryly, zsumuj } from './pum.js';
 import { RODZAJE } from './rodzaje.js';
 import type { Ograniczenie, Parkowanie, Powierzchnie, Zabudowa } from './typy.js';
@@ -20,7 +21,7 @@ export interface Limity {
   /** Najwięcej domów na terenie; Infinity, gdy nikt tego nie ograniczył. */
   maksDomow: number;
   /** Ile zabudowy zajmują budynki, które zostają na działce [m²]. */
-  stoi?: { zabudowa: number; calkowita: number };
+  stoi?: { zabudowa: number; calkowita: number; domy: number };
 }
 
 export interface Program {
@@ -32,6 +33,8 @@ export interface Program {
   maks: boolean;
   /** Najkrótszy budynek [m]; plomba w pierzei bywa węższa niż wolno stojący blok. */
   minDlugosc: number;
+  /** Dach stromy nakazany w planie; bez niego dach jest płaski. */
+  dach?: WymogiDachu;
 }
 
 /** Powierzchnia terenu na jedno miejsce razem z drogą manewrową i dojazdem [m²]. */
@@ -57,6 +60,8 @@ export interface Stan {
   garaz: number;
   poziomyGarazu: number;
   naruszenia: Ograniczenie[];
+  /** Przekrój pod dachem stromym. */
+  przekroj?: Przekroj;
 }
 
 /** Ile budynek wystaje ponad same kondygnacje: cokół nad terenem i stropodach [m]. */
@@ -72,6 +77,12 @@ export const kondygnacjeZWysokosci = (h: number, p: Wysokosci): number => {
   const { cokol, dach } = naddatek(p.maks);
   return Math.max(1, Math.floor((h - cokol - dach) / p.wysokoscKondygnacji + 1e-6));
 };
+
+/** Na jakiej szerokości opierają się połacie: to krótszy bok budynku. */
+const rozpietosc = (s: Skrzydlo[]): number => (s[0] ? Math.min(s[0].dlugosc, s[0].glebokosc) : 12);
+/** Przekrój budynku pod dachem stromym; `undefined` przy płaskim, `null`, gdy taki budynek łamie plan. */
+export const przekrojPod = (s: Skrzydlo[], n: number, p: Program): Przekroj | null | undefined =>
+  p.dach && przekroj(n, rozpietosc(s), p.dach, p.wysokoscKondygnacji, naddatek(p.maks).cokol);
 
 /** Dach płaski mieści zieleń na ok. 70% powierzchni; do bilansu liczy się połowa (UPZP art. 2 pkt 28). */
 export const ZIELONY_DACH = 0.7;
@@ -105,14 +116,18 @@ export function stanRzutow(
   parkowanie: Parkowanie,
 ): Stan {
   const A = l.powierzchniaDzialki;
-  const stoi = l.stoi ?? { zabudowa: 0, calkowita: 0 };
+  const stoi = l.stoi ?? { zabudowa: 0, calkowita: 0, domy: 0 };
   /** Teren, którego nie zajmuje to, co już stoi. */
   const wolne = A - stoi.zabudowa;
   const wielorodzinna = pr.zabudowa === 'wielorodzinna';
   const rodzaj = RODZAJE[pr.zabudowa];
   const glebokosc = skrzydla[0]?.glebokosc ?? 12;
+  const dach = przekrojPod(skrzydla, n, pr);
   const bryly: DaneBryly[] = obrysy.map((r) => {
-    const b = daneBryly(r, glebokosc, n, { cofnieta: wielorodzinna && !pr.maks && n >= MODEL.cofnietaOd });
+    const b = daneBryly(r, glebokosc, n, {
+      cofnieta: wielorodzinna && !pr.maks && !pr.dach && n >= MODEL.cofnietaOd,
+      poddasze: dach?.poddasze ? dach.udzial : undefined,
+    });
     return { ...b, lokale: liczbaDomow(pr.zabudowa, b.dlugosc) };
   });
   const podziemie = rodzaj.garaz && parkowanie === 'podziemne';
@@ -161,15 +176,17 @@ export function stanRzutow(
     zielen = Math.max(0, wolne - powierzchnie.zabudowy - mieszkania * naDom) / A;
   }
 
-  zielen += zielenNaDachu(pr.maks && wielorodzinna, powierzchnie.zabudowy, (l.zielen - zielen) * A) / A;
+  zielen += zielenNaDachu(pr.maks && wielorodzinna && !pr.dach, powierzchnie.zabudowy, (l.zielen - zielen) * A) / A;
 
   const naruszenia: Ograniczenie[] = [];
   const eps = 1e-6;
+  if (dach === null) naruszenia.push('wysokość');
   if (powierzchnie.calkowita + stoi.calkowita > l.intensywnosc * A * (1 + eps))
     naruszenia.push('intensywność zabudowy');
   if (powierzchnie.zabudowy + stoi.zabudowa > l.zabudowa * A * (1 + eps)) naruszenia.push('powierzchnia zabudowy');
   if (zielen < l.zielen - eps) naruszenia.push('zieleń i parking');
-  if (!rodzaj.ciagly && l.minDzialka > 0 && mieszkania > 1 && mieszkania > (A * 0.88) / l.minDzialka)
+  const domow = mieszkania + stoi.domy;
+  if (!rodzaj.ciagly && l.minDzialka > 0 && domow > 1 && domow > (A * 0.88) / l.minDzialka)
     naruszenia.push('minimalna działka na dom');
   if (!rodzaj.ciagly && mieszkania > l.maksDomow) naruszenia.push('podana liczba domów');
   return {
@@ -183,6 +200,7 @@ export function stanRzutow(
     garaz,
     poziomyGarazu,
     naruszenia,
+    ...(dach ? { przekroj: dach } : {}),
   };
 }
 
@@ -224,7 +242,7 @@ export function dopasuj(
   pr: Program,
   parkowanie: Parkowanie,
 ): { stan: Stan; ogranicza: Ograniczenie | null } | null {
-  if (skrzydla.length === 0) return null;
+  if (skrzydla.length === 0 || przekrojPod(skrzydla, n, pr) === null) return null;
   const pelny = policzStan(skrzydla, n, l, pr, parkowanie);
   if (pelny.naruszenia.length === 0) return { stan: pelny, ogranicza: null };
   const minL = pr.minDlugosc;

@@ -260,7 +260,16 @@ const KRZAKI: Record<string, string> = Object.fromEntries(
     '¦Ś',
   ].map(([z = '', na = '']) => [z, na]),
 );
+/**
+ * Druga rodzina zepsutych plików: „wysokoĞü zabudowy”, „usáug”, „20q”. Liter Ċ, Ī, Ğ, Ĕ i Ĩ nie ma w polskim, więc
+ * gdy jest ich dużo, wiadomo, z czym mamy do czynienia. Pojedyncze „ü” albo „á” bywa w obcym nazwisku.
+ */
+const KRZAKI_2: Record<string, string> = Object.fromEntries(
+  ['Ċę', 'áł', 'Īż', 'Ğś', 'üć', 'Ĕń', 'Ĩź', 'àŁ', 'ēŃ', 'ĝŚ'].map(([z = '', na = '']) => [z, na]),
+);
 export function naprawLitery(t: string): string {
+  if ((t.match(/[ĊĪĞĔĨ]/g)?.length ?? 0) >= 20)
+    return t.replace(/[ĊáĪĞüĔĨàēĝ]/g, (z) => KRZAKI_2[z] ?? z).replace(/(?<=\d)q(?!\p{L})/gu, '°');
   const zle = t.match(/[¹æê³ñœŸ¿±¶¼]/g)?.length ?? 0;
   const dobre = t.match(/[ąćęłńśźż]/g)?.length ?? 0;
   if (zle < 20 || zle < dobre * 3) return t;
@@ -334,7 +343,7 @@ export function wZakresie(t: string, symbol: string): boolean {
 /**
  * Rozpoznaje teren w tekście: po symbolu, w zakresie „1MN–9MN” albo po symbolu całej grupy, bo „w terenach MN”
  * dotyczy także 4MN. Liczba pojedyncza („dla terenu U”) to już osobny teren, a nie grupa;
- * MWU-1 też nie należy do MWU, bo to nazwy dwóch rodzajów terenu.
+ * „3MWU(MN)” nie mówi o terenach MN: nawias należy do cudzego symbolu. MWU-1 też nie należy do MWU, bo to nazwy dwóch rodzajów terenu.
  */
 export function oTerenie(symbol: string): { wprost: (t: string) => boolean; dotyczy: (t: string) => boolean } {
   const s = symbol.replace(/\s/g, '');
@@ -342,7 +351,7 @@ export function oTerenie(symbol: string): { wprost: (t: string) => boolean; doty
   const litery = s.match(/^\d+\.?(\p{L}.*)$/u)?.[1] ?? s.match(/^(.*\p{L})\.?\d+$/u)?.[1];
   const grupa = litery
     ? new RegExp(
-        `(?:[Tt]eren(?:y|ów|om|ach|ami)|symbolami)[^.;:]{0,120}?(?<!\\d[a-z]?[-–.\\s]?)${wzorSymbolu(litery).source}(?!\\s\\d)`,
+        `(?:[Tt]eren(?:y|ów|om|ach|ami)|symbolami)[^.;:]{0,120}?(?<!\\d[a-z]?[-–.\\s]?)(?<!\\p{L}\\()${wzorSymbolu(litery).source}(?!\\s\\d)`,
         'u',
       )
     : null;
@@ -386,7 +395,19 @@ const LIMIT = pl(
 const WYSOKOSC = /wysokoś[^§]{0,200}?\d+([.,]\d+)?\s*m\b/i;
 const INTENSYWNOSC = pl(/intensywnoś\w* zabudowy[^§]{0,160}?\d|powierzchni\w* zabudowy[^§]{0,200}?\d+\s*%/i);
 const WAZNE =
-  /intensywnoś|wysokoś[ćc]i? (zabudowy|budynk)|(?:maks|najwyższ|dopuszczaln)\S* wysokoś|wysokoś[ćc]:|biologicznie czynn|powierzchni(a|ę|i)? zabudowy|miejsc (parkingow|postojow|do parkowania)|stanowisk|lini[eaię] zabudowy|kondygnacj|geometri|kąt nachylenia|przeznaczeni/i;
+  /intensywnoś|wysokoś[ćc]i? (zabudowy|budynk)|(?:maks|najwyższ|dopuszczaln)\S* wysokoś|wysokoś[ćc]:|biologicznie czynn|powierzchni(a|ę|i)? zabudowy|miejsc (parkingow|postojow|do parkowania)|stanowisk|lini[eaię] zabudowy|kondygnacj|geometri|przeznaczeni|kąt\S* nachyl|połac|okap|dach\S* (?:\S+ ){0,3}?(?:płask|strom|\S*spad|symetr|dowoln)|(?:płask|strom|\S*spadow|dowoln)\S* (?:\S+ )?dach|(?:kształt|form)\S* dach|(?<!\S)dachy:|(?:jed\S+|(?<!\d)1) (?:\S+ )?(?:budyn\S*|dom\S*) (?:mieszkaln|jednorodzin)|podpiwnicz|elewacj\S* frontow|szerokoś\S* (?:\S+ )?front|front\S* dział/i;
+/** Zdanie, które mówi, jaki ma być dach: „dachy spadziste o nachyleniu do 45°”, „dachy płaskie”. Kolor nim nie jest. */
+const KSZTALT_DACHU = pl(
+  /dach\w*(?:\s+[^\s.;]+){0,12}?\s*(?:płask|\w*spad(?:ow|zist)|strom|symetryczn|kopert|naczółk|mansard)|(?:płask|\w*spad(?:ow|zist)|strom)\w*\s+(?:\w+\s+)?dach|(?:kąt\w*|nachyleni\w*|pochyleni\w*)(?:\s+[^\s.;]+){0,6}?\s+(?:dach|połaci)|(?:dach|połaci)\w*(?:\s+[^\s;]+){0,8}?\s+(?:nachyleni|kąt)/i,
+);
+/** Zasady dachu tylko dla części planu albo dla starych budynków nie są zasadami terenu. */
+const DACH_GDZIE_INDZIEJ = pl(
+  /stref|konserwator|zabytk|dziedzictw|istniejąc|przebudow|ogrodze|reklam|szyld|garaż|gospodarcz|wiat|tymczasow|zagrodow/i,
+);
+const tylkoGdzieIndziej = (t: string): boolean =>
+  DACH_GDZIE_INDZIEJ.test(t.split(/nie dotyczy|wyjątkiem|wyłączeniem/i)[0] ?? t);
+/** Objaśnienie pojęć: „dach płaski – dach o nachyleniu do 10°” niczego jeszcze nie nakazuje. */
+const SLOWNIK = pl(/ilekroć|rozumieć|definicj|pojęci|określeni\w* (?:użyt|stosowan)|oznacza(?:ją)?\s*:/i);
 /** Wskaźnik miejsc postojowych: „1,2 miejsca na 1 mieszkanie”, „30 miejsc na 1000 m²”, „1 m.p. na 1 mieszkanie”. */
 const WSKAZNIK_MIEJSC =
   /\d[^§;]{0,60}?(miejsc|stanowisk|m\. ?p\.)[^§;]{0,60}?\bna\s+(każd|jed|1 |\d+)|(miejsc|stanowisk)[^§;]{0,80}?\d[^§;]{0,30}?\bna\s+(każd|jed|1 |\d+)/i;
@@ -583,6 +604,8 @@ export function naglowek(u: string): string {
   return (pierwszy.length < 40 ? `${pierwszy} ${drugi}` : pierwszy).slice(0, 1500);
 }
 
+const jedenWiersz = (t: string): string => t.replace(/\s+/g, ' ');
+
 /** Tyle znaków wyciągu czeka na zasady parkowania. */
 const NA_PARKING = 1300;
 const ustepy = (p: string): string[] => p.split(/\n(?=\s*\d+[a-z]?\.\s)/);
@@ -686,6 +709,17 @@ export function wyciagZUchwaly(calosc: string, symbol: string | undefined, maks 
         .slice(0, 2))
         dodaj(skrocParagraf(tylkoTenTeren(p, dotyczy), 1200));
   }
+  // Dach bywa opisany raz dla całego planu albo przez odesłanie: „kształtowanie dachów zgodnie z § 11 ust. 1 pkt 6–8”.
+  if (znaleziono && !czesci.some((c) => KSZTALT_DACHU.test(jedenWiersz(c.tekst)))) {
+    const numer = czesci.map((c) => /dach\p{L}*[^;]{0,60}?(?:§ ?(\d+[a-z]?))/iu.exec(c.tekst)?.[1]).find(Boolean);
+    const oDachu = paragrafy
+      .filter((p) => !dotyczy(p) && !oInnym(p))
+      .filter((p) => ![DACH_GDZIE_INDZIEJ, SLOWNIK].some((r) => r.test(naglowek(p).slice(0, 300))))
+      .map((p) => bezPobocznych(p, (t) => KSZTALT_DACHU.test(jedenWiersz(t)) && !tylkoGdzieIndziej(t)))
+      .filter((p) => KSZTALT_DACHU.test(jedenWiersz(p)));
+    const p = oDachu.find((x) => numer && new RegExp(`^§ ?${numer}(?![\\d\\p{L}])`, 'u').test(x)) ?? oDachu[0];
+    if (p) dodaj(p.length > 900 ? `${p.slice(0, 900).replace(/\n[^\n]*$/, '')}\n[…]` : p);
+  }
   // Bez trafionego terenu nie zalewamy modelu treścią: wystarczą zasady ogólne i lista symboli.
   if (!znaleziono) limitCalosci = Math.min(maks, 2600);
   for (const p of paragrafy
@@ -716,7 +750,13 @@ function okolice(tekst: string, symbol: string | undefined): string {
 }
 
 /** Z długiego paragrafu znikają punkty bez liczb i zakazów (kolory elewacji, sieci); zostają limity z nagłówkami nad nimi. */
-function bezPobocznych(p: string): string {
+function bezPobocznych(
+  p: string,
+  wazny = (t: string): boolean =>
+    LIMIT.test(cyframi(t)) ||
+    WAZNE.test(t) ||
+    /zakaz\p{L}*:? (?:się )?(?:\p{L}+ ){0,2}(?:zabudow|budyn|obiekt)/iu.test(t),
+): string {
   const wezly: { n: number; tekst: string; nad: number[]; zostaje: boolean }[] = [];
   let stos: number[] = [];
   for (const l of p.split('\n')) {
@@ -736,10 +776,6 @@ function bezPobocznych(p: string): string {
     });
     stos.push(wezly.length - 1);
   }
-  const wazny = (t: string) =>
-    LIMIT.test(cyframi(t)) ||
-    WAZNE.test(t) ||
-    /zakaz\p{L}*:? (?:się )?(?:\p{L}+ ){0,2}(?:zabudow|budyn|obiekt)/iu.test(t);
   for (const w of wezly) {
     const rodzic = wezly[w.nad.at(-1) ?? -1];
     if (!wazny(w.tekst) && !(rodzic && /:\s*$/.test(rodzic.tekst) && wazny(rodzic.tekst) && /\d/.test(w.tekst)))

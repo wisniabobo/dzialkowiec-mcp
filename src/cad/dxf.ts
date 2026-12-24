@@ -22,7 +22,7 @@ export function zapiszDxf(r: RysunekCad): Uint8Array {
   const o: string[] = [];
   const g = (kod: number, v: string | number) => o.push(String(kod), String(v));
   const n = (v: number) => v.toFixed(3);
-  const punkty = r.elementy.flatMap((e) => (e.t === 'linia' ? e.p : [e.p]));
+  const punkty = r.elementy.flatMap((e) => (e.t === 'linia' || e.t === 'sciana' ? e.p : [e.p]));
   const skrajne = (i: 0 | 1, f: (...v: number[]) => number) => punkty.reduce((m, p) => f(m, p[i]), punkty[0]?.[i] ?? 0);
 
   g(0, 'SECTION');
@@ -95,6 +95,17 @@ export function zapiszDxf(r: RysunekCad): Uint8Array {
       }
       g(0, 'SEQEND');
       g(8, e.w);
+    } else if (e.t === 'sciana') {
+      // Trójkąt zapisuje się jako czworokąt z powtórzonym ostatnim wierzchołkiem.
+      g(0, '3DFACE');
+      g(8, e.w);
+      for (let i = 0; i < 4; i++) {
+        const k = Math.min(i, e.p.length - 1);
+        const [x, y] = e.p[k] as XY;
+        g(10 + i, n(x));
+        g(20 + i, n(y));
+        g(30 + i, n(e.z[k] ?? 0));
+      }
     } else if (e.t === 'kolo') {
       g(0, 'CIRCLE');
       g(8, e.w);
@@ -285,7 +296,11 @@ export function czytajDxf(dane: Uint8Array | string): RysunekCad {
         break;
       case 'SOLID':
       case '3DFACE': {
-        const q = [10, 11, 13, 12].map((k): XY => [liczbaZ(o, k), liczbaZ(o, k + 10)]);
+        // SOLID ma dwa ostatnie wierzchołki na krzyż, a 3DFACE po kolei; powtórzony wierzchołek oznacza trójkąt.
+        const kody = o.typ === 'SOLID' ? [10, 11, 13, 12] : [10, 11, 12, 13];
+        const q = kody
+          .map((k): XY => [liczbaZ(o, k), liczbaZ(o, k + 10)])
+          .filter((p, i, t) => !i || p[0] !== t[i - 1]?.[0] || p[1] !== t[i - 1]?.[1]);
         e.push({ t: 'linia', w, p: q.map(f), zamknieta: true });
         break;
       }
@@ -347,6 +362,7 @@ const przeskaluj = (r: RysunekCad, k: number): RysunekCad => ({
   elementy: r.elementy.map((e) => {
     if (e.t === 'linia')
       return { ...e, p: e.p.map(([x, y]): XY => [x * k, y * k]), h: e.h && e.h * k, z: e.z && e.z * k };
+    if (e.t === 'sciana') return { ...e, p: e.p.map(([x, y]): XY => [x * k, y * k]), z: e.z.map((v) => v * k) };
     const p: XY = [e.p[0] * k, e.p[1] * k];
     return e.t === 'kolo' ? { ...e, p, r: e.r * k } : { ...e, p, h: e.h * k };
   }),

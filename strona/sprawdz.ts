@@ -1,11 +1,12 @@
 /** Strona „Sprawdź działkę”: pyta serwer o dane z rejestrów, a budynek układa na miejscu, w osobnym wątku. */
 import type { CzescBadania, LimityDlaStrony } from '../src/api.js';
 import { dxfKoncepcji } from '../src/cad/geodezja.js';
-import type { OdczytanyLimit, PoleLimitu } from '../src/data/limity.js';
+import type { OdczytanaZasada, OdczytanyLimit, PoleLimitu } from '../src/data/limity.js';
 import type { Zagrozenie } from '../src/data/zagrozenia.js';
-import type { Zabudowa } from '../src/engine/typy.js';
-import type { Teren } from '../src/licz.js';
-import { naChlonnosc, type Parametry, pasujeDoSymbolu } from '../src/parametry.js';
+import { type LosBudynkow, ocenIstniejace } from '../src/engine/istniejace.js';
+import type { Ustalenia, Zabudowa } from '../src/engine/typy.js';
+import { strefaPlanu, type Teren, ustaleniaZLimitow } from '../src/licz.js';
+import { naChlonnosc, type Parametry, pasujeDoSymbolu, ustalenia } from '../src/parametry.js';
 import type { Scena } from '../src/render/scena.js';
 import type { Wynik, Zlecenie } from './licz.worker.js';
 
@@ -75,6 +76,38 @@ const LIMITY: Record<Limit, OpisLimitu> = {
 };
 type Skad = 'uchwała' | 'plan ogólny' | 'Twoje';
 
+/** Zasady kształtowania budynku. Nazwy są takie jak parametry w rozmowie, więc idą dalej bez tłumaczenia. */
+type Regula =
+  | 'dach'
+  | 'kat_dachu'
+  | 'okap'
+  | 'w_poddaszu'
+  | 'jeden_dom'
+  | 'min_dzialka'
+  | 'min_front'
+  | 'elewacja'
+  | 'bez_podziemia';
+type WartoscReguly = string | number | boolean;
+interface OpisReguly {
+  nazwa: string;
+  jednostka?: string;
+  typ: 'liczba' | 'tekst' | 'tak' | 'dach';
+  /** Dla jakiej zabudowy to pole ma sens. */
+  dla: 'domy' | 'bloki' | 'wszystko';
+  z: OdczytanaZasada['pole'] | 'minDzialka';
+}
+const REGULY: Record<Regula, OpisReguly> = {
+  dach: { nazwa: 'Dach', typ: 'dach', dla: 'wszystko', z: 'dach' },
+  kat_dachu: { nazwa: 'Kąt dachu', jednostka: '°', typ: 'tekst', dla: 'wszystko', z: 'dach' },
+  okap: { nazwa: 'Okap do', jednostka: 'm', typ: 'liczba', dla: 'wszystko', z: 'okap' },
+  w_poddaszu: { nazwa: 'Ostatnia kondygnacja w poddaszu', typ: 'tak', dla: 'wszystko', z: 'poddasze' },
+  jeden_dom: { nazwa: 'Jeden dom na działce', typ: 'tak', dla: 'domy', z: 'jedenDom' },
+  min_dzialka: { nazwa: 'Nowa działka od', jednostka: 'm²', typ: 'liczba', dla: 'domy', z: 'minDzialka' },
+  min_front: { nazwa: 'Jej front od', jednostka: 'm', typ: 'liczba', dla: 'domy', z: 'front' },
+  elewacja: { nazwa: 'Elewacja do', jednostka: 'm', typ: 'liczba', dla: 'wszystko', z: 'elewacja' },
+  bez_podziemia: { nazwa: 'Bez kondygnacji podziemnych', typ: 'tak', dla: 'bloki', z: 'bezPodziemia' },
+};
+
 /** Wszystko o jednej sprawdzanej działce. Nowe wyszukiwanie zaczyna od pustego. */
 interface Badanie {
   nr: number;
@@ -84,12 +117,25 @@ interface Badanie {
   zabudowa: Zabudowa;
   wartosci: Partial<Record<Limit, { v: number; skad: Skad; cytat?: string; inne?: string }>>;
   parkowanie: 'auto' | 'naziemne' | 'podziemne';
+  reguly: Partial<Record<Regula, { v: WartoscReguly; skad: Skad; cytat?: string }>>;
+  /** Najmniejsze wartości z uchwały: nie wpisuje się ich, tylko sprawdza. */
+  minima: Pick<Ustalenia, 'minIntensywnosc' | 'minWysokosc' | 'minKondygnacje' | 'wysokoscStromy'>;
+  /** Co z budynkami, które już stoją. */
+  istniejace?: LosBudynkow;
   /** Użytkownik wie, że nie ma limitów z planu, i mimo to chce zobaczyć budynek. */
   mimoTo?: boolean;
   scena?: Scena;
 }
 let nr = 0;
-let b: Badanie = { nr: 0, zabudowa: 'wielorodzinna', wartosci: {}, parkowanie: 'auto' };
+const noweBadanie = (n: number): Badanie => ({
+  nr: n,
+  zabudowa: 'wielorodzinna',
+  wartosci: {},
+  parkowanie: 'auto',
+  reguly: {},
+  minima: {},
+});
+let b: Badanie = noweBadanie(0);
 
 // ── Postęp ──────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -172,6 +218,7 @@ function fakty(t: Teren, opis: string): HTMLElement {
       ?.replace(r, '');
   const lista: [string, Dziecko][] = [
     ['Powierzchnia', znajdz(/^Powierzchnia /)],
+    ['Stoi tu', znajdz(/^NA DZIAŁCE STOI: /) ?? znajdz(/^Zabudowa działki: /)],
     [
       'Dojazd',
       znajdz(/^Dojazd: /)?.replace(
@@ -199,6 +246,8 @@ function fakty(t: Teren, opis: string): HTMLElement {
 
 function pokazTeren(c: Extract<CzescBadania, { c: 'teren' }>) {
   b.teren = c.teren;
+  const stoi = ocenIstniejace(c.teren.osm?.naDzialce, c.teren.dzialka);
+  b.istniejace = stoi ? (stoi.budynki.some((x) => x.zostaje) ? 'zostaja' : 'rozbiorka') : undefined;
   const [pierwszy = ''] = c.opis.split('\n');
   const m = pierwszy.match(/^(?:Działka|Działek \d+:) (.+?) \((.+)\)$/);
   wynik.hidden = false;
@@ -284,6 +333,31 @@ function zUchwaly() {
   for (const k of Object.keys(b.wartosci) as Limit[]) if (b.wartosci[k]?.skad !== 'Twoje') delete b.wartosci[k];
   const odczyt = b.limity.odczyty[b.zabudowa];
   const pow = b.teren?.dzialka.powierzchnia ?? 0;
+  for (const k of Object.keys(b.reguly) as Regula[]) if (b.reguly[k]?.skad !== 'Twoje') delete b.reguly[k];
+  const u: Ustalenia = odczyt ? ustaleniaZLimitow(odczyt, b.zabudowa, pow) : {};
+  b.minima = Object.fromEntries(
+    (['minIntensywnosc', 'minWysokosc', 'minKondygnacje', 'wysokoscStromy'] as const).flatMap((k) =>
+      u[k] === undefined ? [] : [[k, u[k]]],
+    ),
+  );
+  const wPoddaszu = u.pelneKondygnacje !== undefined && u.pelneKondygnacje < (u.kondygnacje ?? 0);
+  const odczytane: Partial<Record<Regula, WartoscReguly | undefined>> = {
+    dach: u.dach,
+    kat_dachu: u.katDachu && (u.katDachu[0] === u.katDachu[1] ? String(u.katDachu[0]) : u.katDachu.join('–')),
+    okap: u.okap,
+    w_poddaszu: wPoddaszu || undefined,
+    jeden_dom: u.jedenDom,
+    min_dzialka: u.minDzialka,
+    min_front: u.minFront,
+    elewacja: u.maksElewacja,
+    bez_podziemia: u.bezPodziemia,
+  };
+  for (const [k, v] of Object.entries(odczytane) as [Regula, WartoscReguly | undefined][]) {
+    if (v === undefined || b.reguly[k]) continue;
+    const z = REGULY[k].z;
+    const cytat = odczyt?.zasady.find((x) => x.pole === z)?.cytat ?? odczyt?.limity.find((x) => x.pole === z)?.cytat;
+    b.reguly[k] = { v, skad: 'uchwała', cytat };
+  }
   const zMetrow = odczyt?.limity.find((l) => l.pole === 'zabudowaM2');
   for (const [k, o] of Object.entries(LIMITY) as [Limit, OpisLimitu][]) {
     let l: OdczytanyLimit | undefined = odczyt?.limity.find((x) => x.pole === o.z);
@@ -299,6 +373,13 @@ function zUchwaly() {
       inne: l.inne?.map(slowem).join(', '),
     };
   }
+  // „2 kondygnacje i poddasze” to razem trzy, więc do pola idzie liczba z poddaszem.
+  if (wPoddaszu && u.kondygnacje && b.wartosci.kondygnacje?.skad !== 'Twoje')
+    b.wartosci.kondygnacje = {
+      v: u.kondygnacje,
+      skad: 'uchwała',
+      cytat: odczyt?.zasady.find((x) => x.pole === 'poddasze')?.cytat,
+    };
   pokazOdczyt();
 }
 
@@ -312,6 +393,43 @@ const NAZWY: Record<PoleLimitu, [string, (v: number) => string]> = {
   parking: ['Miejsca parkingowe', (v) => pl(v, 2)],
   minDzialka: ['Działka na dom', (v) => `od ${pl(v)} m²`],
 };
+const st = (v: number) => pl(v, 1);
+/** Zasada z uchwały w dwóch częściach: czego dotyczy i co mówi. */
+function nazwijZasade(z: OdczytanaZasada): [string, string] {
+  switch (z.pole) {
+    case 'dach': {
+      const kat = z.kat ? ` ${z.kat[0] === z.kat[1] ? st(z.kat[0]) : `${st(z.kat[0])}–${st(z.kat[1])}`}°` : '';
+      return ['Dach', `${{ plaski: 'płaski', stromy: 'stromy', dowolny: 'płaski albo stromy' }[z.wartosc]}${kat}`];
+    }
+    case 'poddasze':
+      return [
+        'Poddasze',
+        z.razem
+          ? `kondygnacja nr ${z.razem} tylko w poddaszu`
+          : z.wartosc === 'dodatkowe'
+            ? 'użytkowe, ponad liczbę kondygnacji'
+            : 'ostatnia kondygnacja w poddaszu',
+      ];
+    case 'okap':
+      return ['Okap', `do ${st(z.wartosc)} m`];
+    case 'kalenica':
+      return ['Wysokość z dachem stromym', `do ${st(z.wartosc)} m`];
+    case 'front':
+      return ['Front działki', `od ${st(z.wartosc)} m`];
+    case 'elewacja':
+      return ['Elewacja frontowa', `do ${st(z.wartosc)} m`];
+    case 'jedenDom':
+      return ['Liczba domów', 'jeden na działce'];
+    case 'bezPodziemia':
+      return ['Podziemie', 'zakazane'];
+    case 'minIntensywnosc':
+      return ['Najmniejsza intensywność', pl(z.wartosc, 2)];
+    case 'minWysokosc':
+      return ['Najmniejsza wysokość', `${st(z.wartosc)} m`];
+    case 'minKondygnacje':
+      return ['Najmniej kondygnacji', pl(z.wartosc)];
+  }
+}
 /** Każda odczytana liczba obok zdania, z którego pochodzi. Sprawdzenie ma trwać pół minuty, a nie pół godziny. */
 function pokazOdczyt() {
   const miejsce = document.getElementById('odczyt');
@@ -328,10 +446,16 @@ function pokazOdczyt() {
     );
   miejsce.replaceChildren(
     ...(o?.zakaz ? [el('p', { class: 'ostrzezenie' }, 'Uchwała zakazuje tu budynków: ', el('q', {}, o.zakaz))] : []),
-    ...(o?.limity.length || o?.wStrefie.length
+    ...(o?.limity.length || o?.wStrefie.length || o?.zasady.length
       ? [
           el('p', {}, 'Limity odczytał program. Porównaj każdą liczbę ze zdaniem uchwały pod nią; złą popraw niżej.'),
-          el('ul', { class: 'odczyt' }, ...o.limity.map((l) => wiersz(l)), ...o.wStrefie.map((l) => wiersz(l, true))),
+          el(
+            'ul',
+            { class: 'odczyt' },
+            ...o.limity.map((l) => wiersz(l)),
+            ...o.wStrefie.map((l) => wiersz(l, true)),
+            ...o.zasady.map((z) => el('li', {}, el('b', {}, nazwijZasade(z).join(': ')), el('q', {}, z.cytat))),
+          ),
         ]
       : [
           el(
@@ -600,12 +724,26 @@ function budynek() {
       zrodlo,
     );
   });
+  const los = el(
+    'select',
+    {
+      id: 'istniejace',
+      change: () => {
+        b.istniejace = los.value as LosBudynkow;
+        licz();
+      },
+    },
+    el('option', { value: 'zostaja', selected: b.istniejace === 'zostaja' }, 'zostaje'),
+    el('option', { value: 'rozbiorka', selected: b.istniejace === 'rozbiorka' }, 'do rozbiórki'),
+  );
   const panel = el(
     'div',
     { class: 'panel', id: 'panel' },
     el('div', { class: 'limit' }, el('label', { for: 'rodzaj' }, 'Zabudowa'), rodzaj),
+    b.istniejace && el('div', { class: 'limit' }, el('label', { for: 'istniejace' }, 'To, co stoi'), los),
     ...pola,
     el('div', { class: 'limit' }, el('label', { for: 'parkowanie' }, 'Miejsca parkingowe'), parkowanie),
+    poleReguly(),
   );
   const stary = document.getElementById('panel');
   if (stary) {
@@ -654,6 +792,73 @@ function budynek() {
   }
   podstawa();
   bramka();
+}
+
+/** Dach, liczba domów i podział działki. Otwarte, gdy uchwała coś o tym mówi. */
+function poleReguly(): HTMLElement {
+  const domy = ['jednorodzinna', 'blizniacza', 'szeregowa'].includes(b.zabudowa);
+  const widoczne = (Object.entries(REGULY) as [Regula, OpisReguly][]).filter(
+    ([, o]) => o.dla === 'wszystko' || (o.dla === 'domy') === domy,
+  );
+  const pola = widoczne.map(([k, o]) => {
+    const w = b.reguly[k];
+    const opis = el('div', { class: 'zrodlo', id: `z-${k}` });
+    const ustaw = (v: WartoscReguly | undefined) => {
+      if (v === undefined) delete b.reguly[k];
+      else b.reguly[k] = { v, skad: 'Twoje' };
+      opis.replaceChildren(v === undefined ? 'bez zapisu' : 'Twoje');
+      podstawa();
+      licz(450);
+    };
+    const pole = (): HTMLElement => {
+      if (o.typ === 'dach') {
+        const s = el(
+          'select',
+          { id: `r-${k}`, change: () => ustaw(s.value || undefined) },
+          ...(
+            [
+              ['', 'nie wiem, rysuj płaski'],
+              ['plaski', 'płaski'],
+              ['stromy', 'stromy'],
+              ['dowolny', 'płaski albo stromy'],
+            ] as const
+          ).map(([v, n]) => el('option', { value: v, selected: v === (w?.v ?? '') }, n)),
+        );
+        return s;
+      }
+      const i = el('input', {
+        id: `r-${k}`,
+        type: o.typ === 'tak' ? 'checkbox' : o.typ === 'liczba' ? 'number' : 'text',
+        ...(o.typ === 'liczba' ? { min: '0', step: 'any', inputmode: 'decimal' } : {}),
+        ...(o.typ === 'tekst' ? { placeholder: '30–45', maxlength: '9', autocomplete: 'off' } : {}),
+        'aria-describedby': `z-${k}`,
+      });
+      if (o.typ === 'tak') i.checked = w?.v === true;
+      else if (w) i.value = String(w.v);
+      i.addEventListener(o.typ === 'tak' ? 'change' : 'input', () => {
+        if (o.typ === 'tak') ustaw(i.checked ? true : undefined);
+        else if (o.typ === 'tekst') ustaw(/\d/.test(i.value) ? i.value : undefined);
+        else ustaw(i.value === '' || !(i.valueAsNumber > 0) ? undefined : i.valueAsNumber);
+      });
+      return i;
+    };
+    if (w?.cytat) opis.append(el('details', {}, el('summary', {}, 'z uchwały'), el('q', {}, w.cytat)));
+    else opis.append(w ? w.skad : 'bez zapisu');
+    return el(
+      'div',
+      { class: o.typ === 'tak' ? 'limit tak' : 'limit' },
+      el('label', { for: `r-${k}` }, o.nazwa),
+      el('span', { class: 'liczba' }, pole(), o.jednostka ? ` ${o.jednostka}` : ''),
+      opis,
+    );
+  });
+  const otwarte = Object.keys(b.reguly).length > 0;
+  return el(
+    'details',
+    { class: 'reguly', open: otwarte },
+    el('summary', {}, domy ? 'Dach i podział działki' : 'Dach i elewacja'),
+    el('div', { class: 'pola' }, ...pola),
+  );
 }
 
 /** Zamiast modelu: czego brakuje i jak to uzupełnić. */
@@ -728,7 +933,7 @@ function dopasuj(m: HTMLIFrameElement) {
 /** Jedno zdanie o tym, skąd są limity. Wynik na założeniach nie może wyglądać tak samo jak wynik z planu. */
 function podstawa() {
   const p = id('podstawa');
-  const skad = new Set(Object.values(b.wartosci).map((w) => w?.skad));
+  const skad = new Set([...Object.values(b.wartosci), ...Object.values(b.reguly)].map((w) => w?.skad));
   const opis = !saWazne()
     ? b.mimoTo
       ? 'Bez limitów z planu to tylko geometria działki i przepisy techniczne. Nie podejmuj na tej podstawie decyzji.'
@@ -772,8 +977,24 @@ function parametry(): Parametry {
     ...(uslugowa ? { parking_100m2: v('parking') } : { parking: v('parking') }),
     linia_zabudowy: v('linia_zabudowy'),
     parkowanie: b.parkowanie,
+    ...Object.fromEntries(
+      (Object.entries(b.reguly) as [Regula, { v: WartoscReguly }][])
+        .filter(
+          ([k]) =>
+            REGULY[k].dla === 'wszystko' ||
+            (REGULY[k].dla === 'domy') === !(uslugowa || b.zabudowa === 'wielorodzinna'),
+        )
+        .map(([k, w]) => [k, w.v]),
+    ),
+    istniejace: b.istniejace,
   };
   return Object.fromEntries(Object.entries(p).filter(([, x]) => x !== undefined)) as unknown as Parametry;
+}
+
+/** Limity z pól formularza razem z tym, czego się nie wpisuje: minimami z uchwały i rysunkiem planu. */
+function wszystkieUstalenia(): Ustalenia {
+  const strefa = b.plan && strefaPlanu(b.plan, b.limity?.symbol ?? b.plan.symbol);
+  return { ...ustalenia(parametry()), ...b.minima, ...(strefa ? { strefa } : {}) };
 }
 
 let robotnik: Worker | null = null;
@@ -815,7 +1036,7 @@ function licz(opoznienie = 0) {
     robotnik.postMessage({
       nr: mojNr,
       teren: b.teren,
-      parametry: naChlonnosc(parametry()),
+      parametry: naChlonnosc(parametry(), wszystkieUstalenia()),
       zrodlo: b.limity?.stan === 'jest' ? `uchwała, teren ${b.limity.symbol}` : undefined,
     } satisfies Zlecenie);
   }, opoznienie);
@@ -826,7 +1047,8 @@ function pokazScene() {
     | (Window & { pokazScene?: (s: Scena) => void })
     | null;
   if (b.scena && okno?.pokazScene) okno.pokazScene(b.scena);
-  for (const g of document.querySelectorAll<HTMLButtonElement>('#pliki button')) g.disabled = !b.scena?.warianty.length;
+  for (const g of document.querySelectorAll<HTMLButtonElement>('#pliki button'))
+    g.disabled = !b.scena?.warianty.some((w) => !w.dzis);
 }
 
 function pokazPozostale(l: NonNullable<Wynik['pozostale']>) {
@@ -859,6 +1081,7 @@ async function pobierz(nazwa: string, guzik: HTMLButtonElement) {
         body: JSON.stringify({
           dzialka: b.teren.nazwa,
           parametry: parametry(),
+          dodatkowe: b.minima,
           plik: nazwa,
           ...(b.limity?.stan === 'jest' ? { uchwala: { symbol: b.limity.symbol, url: b.limity.url } } : {}),
         }),
@@ -948,7 +1171,7 @@ async function szukaj(q: string) {
   przerwij = new AbortController();
   robotnik?.terminate();
   const mojNr = ++nr;
-  b = { nr: mojNr, zabudowa: 'wielorodzinna', wartosci: {}, parkowanie: 'auto' };
+  b = noweBadanie(mojNr);
   kroki = { teren: 'trwa', plan: 'czeka', limity: 'czeka', zagrozenia: 'czeka', model: 'czeka' };
   wynik.hidden = true;
   wynik.replaceChildren();

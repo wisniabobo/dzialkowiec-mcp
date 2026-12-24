@@ -25,17 +25,20 @@ import {
   Vector2,
   Vector3,
 } from 'three';
-import type { Linia, Scena, ScenaWariantu, XY } from '../render/scena.js';
+import type { DachSceny, Linia, Scena, ScenaWariantu, XY } from '../render/scena.js';
 
 export interface Paleta {
   tlo: string;
   teren: string;
   trawa: string;
   bryla: string;
+  dach: string;
   linia: string;
   szklo: string;
   sasiad: string;
   sasiadLinia: string;
+  /** Budynek na działce, który zostaje: ma być widać, że to nie koncepcja ani sąsiad. */
+  zastany: string;
   droga: string;
   asfalt: string;
   chodnik: string;
@@ -51,10 +54,12 @@ export const JASNA: Paleta = {
   teren: '#f4f6f7',
   trawa: '#cfe2bd',
   bryla: '#ffffff',
+  dach: '#c3c9ce',
   linia: '#2a3238',
   szklo: '#5d7280',
   sasiad: '#dfe4e8',
   sasiadLinia: '#a9b3bb',
+  zastany: '#e9d9b8',
   droga: '#dde1e5',
   asfalt: '#b9c0c6',
   chodnik: '#eceff1',
@@ -71,10 +76,12 @@ export const CIEMNA: Paleta = {
   teren: '#12304a',
   trawa: '#3f7560',
   bryla: '#f2f7fa',
+  dach: '#8d979f',
   linia: '#0a1c2d',
   szklo: '#5b7f9c',
   sasiad: '#3a5f7e',
   sasiadLinia: '#86abc7',
+  zastany: '#8a7a58',
   droga: '#1d4362',
   asfalt: '#48708f',
   chodnik: '#5d86a6',
@@ -135,6 +142,46 @@ const bryla = (r: Linia, h: number, m: Material, y = 0): Mesh => {
   q.receiveShadow = true;
   return q;
 };
+/** Dach stromy z gotowych ścian: połacie w kolorze pokrycia, szczyty jak mur. */
+function dachStromy(d: DachSceny, polac: Material, mur: Material): Mesh[] {
+  const siatka = (sciany: DachSceny['f'], m: Material): Mesh => {
+    const xyz: number[] = [];
+    for (const s of sciany)
+      for (let i = 1; i + 1 < s.length; i++)
+        for (const q of [s[0], s[i], s[i + 1]] as [number, number, number][]) xyz.push(q[0], q[2], -q[1]);
+    const g = new BufferGeometry();
+    g.setAttribute('position', new BufferAttribute(new Float32Array(xyz), 3));
+    g.computeVertexNormals();
+    const q = new Mesh(g, m);
+    q.castShadow = true;
+    q.receiveShadow = true;
+    return q;
+  };
+  return [siatka(d.f.slice(0, 2), polac), siatka(d.f.slice(2), mur)];
+}
+/** Okna dachowe leżące tuż nad połacią, co ok. 5 m: trójkąty w układzie widoku. */
+function oknaPolaciowe(polacie: DachSceny['f']): number[] {
+  const xyz: number[] = [];
+  for (const [a, b, , d] of polacie as [number, number, number][][]) {
+    if (!a || !b || !d) continue;
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const S = Math.hypot(d[0] - a[0], d[1] - a[1], d[2] - a[2]);
+    const [szer, od, doo] = [0.5 / L, 1.3 / S, 2.6 / S];
+    if (doo > 0.8) continue;
+    const na = (t: number, u: number): [number, number, number] => [
+      a[0] + (b[0] - a[0]) * t + (d[0] - a[0]) * u,
+      a[2] + (d[2] - a[2]) * u + 0.06,
+      -(a[1] + (b[1] - a[1]) * t + (d[1] - a[1]) * u),
+    ];
+    const ile = Math.max(1, Math.round(L / 5));
+    for (let i = 0; i < ile; i++) {
+      const t = (i + 0.5) / ile;
+      const [p, q, r, s] = [na(t - szer, od), na(t + szer, od), na(t + szer, doo), na(t - szer, doo)];
+      xyz.push(...p, ...q, ...r, ...p, ...r, ...s);
+    }
+  }
+  return xyz;
+}
 const petla = (r: Linia, y: number, odsun = 0): number[] => {
   const w: number[] = [];
   r.forEach((p, i) => {
@@ -240,9 +287,11 @@ export function otoczenie(s: Scena, k: Paleta): Group {
   for (const d of s.drogi) if (d.l.length > 1) g.add(wstega(d.l, 6, -0.03, podwojny(k.droga)));
   const mat = new MeshStandardMaterial({ color: k.sasiad, roughness: 1 });
   const kontur = new LineBasicMaterial({ color: k.sasiadLinia });
+  const zastany = new MeshStandardMaterial({ color: k.zastany, roughness: 1 });
+  const konturZastanego = new LineBasicMaterial({ color: k.linia });
   for (const b of s.sasiedzi) {
-    const q = bryla(b.r, b.h, mat);
-    g.add(q, new LineSegments(new EdgesGeometry(q.geometry, 30), kontur));
+    const q = bryla(b.r, b.h, b.w ? zastany : mat);
+    g.add(q, new LineSegments(new EdgesGeometry(q.geometry, 30), b.w ? konturZastanego : kontur));
   }
   // Granica działki: gruba kreska z wąskich ścianek, bo WebGL nie rysuje grubych linii.
   const gran = new MeshLambertMaterial({ color: k.linia });
@@ -389,6 +438,8 @@ export function modelWariantu(s: Scena, w: ScenaWariantu, k: Paleta): ModelWaria
   if (w.odpady) g.add(bryla(w.odpady, 2.3, new MeshLambertMaterial({ color: k.szklo })));
 
   const mur = new MeshStandardMaterial({ color: k.bryla, roughness: 0.95 });
+  const pokrycie = new MeshStandardMaterial({ color: k.dach, roughness: 0.9, side: 2 });
+  const murSzczytu = new MeshStandardMaterial({ color: k.bryla, roughness: 0.95, side: 2 });
   const kreska = new LineBasicMaterial({ color: k.linia });
   const styl = (ELEWACJE[w.rodzaj] ?? ELEWACJE.wielorodzinna) as (typeof ELEWACJE)[string];
   const stropy: number[] = [];
@@ -398,9 +449,9 @@ export function modelWariantu(s: Scena, w: ScenaWariantu, k: Paleta): ModelWaria
   const zaslony: Mesh[] = [];
   for (const b of w.bryly) {
     // Gdy ostatnia kondygnacja jest cofnięta, budynek to dwie bryły: trzon i nadbudowa z tarasem dookoła.
-    const dach = b.g ? b.c + (b.n - 1) * b.k : b.h;
+    const dach = b.d ? b.d.o : b.g ? b.c + (b.n - 1) * b.k : b.h;
     const czesci: { r: Linia; z0: number; z1: number; od: number; doo: number }[] = [
-      { r: b.r, z0: 0, z1: dach, od: 0, doo: b.g ? b.n - 1 : b.n },
+      { r: b.r, z0: 0, z1: dach, od: 0, doo: b.g || b.d?.p ? b.n - 1 : b.n },
       ...(b.g ? [{ r: b.g, z0: dach, z1: b.h, od: b.n - 1, doo: b.n }] : []),
     ];
     for (const cz of czesci) {
@@ -437,6 +488,44 @@ export function modelWariantu(s: Scena, w: ScenaWariantu, k: Paleta): ModelWaria
         }
       });
     }
+    if (b.d) {
+      const czesciDachu = dachStromy(b.d, pokrycie, murSzczytu);
+      zaslony.push(...czesciDachu);
+      for (const q of czesciDachu) g.add(q);
+      g.add(
+        linie(
+          b.d.f.slice(0, 2).flatMap((s) =>
+            s.flatMap((p, i) => {
+              const q = s[(i + 1) % s.length] as [number, number, number];
+              return [p[0], p[2] + 0.02, -p[1], q[0], q[2] + 0.02, -q[1]];
+            }),
+          ),
+          kreska,
+        ),
+      );
+      // Poddasze doświetlają okna w połaciach i w szczytach.
+      if (b.d.p) {
+        const polaciowe = oknaPolaciowe(b.d.f.slice(0, 2));
+        if (polaciowe.length) {
+          const szyba = new BufferGeometry();
+          szyba.setAttribute('position', new BufferAttribute(new Float32Array(polaciowe), 3));
+          szyba.computeVertexNormals();
+          g.add(new Mesh(szyba, new MeshStandardMaterial({ color: k.szklo, roughness: 0.35, side: 2 })));
+        }
+        for (const [a, e, szczyt] of b.d.f.slice(2) as [number, number, number][][]) {
+          if (!a || !e || !szczyt) continue;
+          const L = Math.hypot(e[0] - a[0], e[1] - a[1]);
+          const wys = Math.min(1.5, 0.35 * (szczyt[2] - a[2]));
+          if (L < 5 || wys < 0.7) continue;
+          const n: XY = [(e[1] - a[1]) / L, -(e[0] - a[0]) / L];
+          okna.push({
+            p: [(a[0] + e[0]) / 2 + n[0] * 0.04, a[2] + 0.2 + wys / 2, -((a[1] + e[1]) / 2 + n[1] * 0.04)],
+            kat: Math.atan2(e[1] - a[1], e[0] - a[0]),
+            skala: [1.8, wys, 0.08],
+          });
+        }
+      }
+    }
     if (b.p) okna.push(...bramy(b.r, b.p));
     // Balustrada tarasu wokół cofniętej góry.
     if (b.g)
@@ -450,7 +539,7 @@ export function modelWariantu(s: Scena, w: ScenaWariantu, k: Paleta): ModelWaria
         });
       });
     if (b.z) g.add(plasko([b.r], b.h + 0.06, mata(k.trawa)));
-    if (w.rodzaj === 'wielorodzinna' || w.rodzaj === 'biurowa') {
+    if (!b.d && (w.rodzaj === 'wielorodzinna' || w.rodzaj === 'biurowa')) {
       const x = b.r.reduce((a, v) => a + v[0], 0) / b.r.length;
       const y = b.r.reduce((a, v) => a + v[1], 0) / b.r.length;
       const [p, e] = najdluzsza(b.r);

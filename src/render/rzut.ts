@@ -209,7 +209,7 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
     const r = ramka(q.rzut.flat());
     const p = punktWewnetrzny(q.rzut);
     c.push(
-      `<path d="${sciezka(q.rzut)}" fill="#d5dade" stroke="${BARWY.tusz}" stroke-width="1.6"/>`,
+      `<path d="${sciezka(q.rzut)}" fill="#efe3c9" stroke="${BARWY.tusz}" stroke-width="1.6"/>`,
       tekst(
         { x: X(p), y: Y(p) },
         q.kondygnacje ? rzymska(q.kondygnacje) : 'istn.',
@@ -224,10 +224,15 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
     c.push(
       `<path d="${sciezka([q.rzut])}" fill="${q.zielonyDach ? BARWY.zielen : '#fff'}"/><path d="${sciezka([q.rzut])}" fill="url(#szraf)" stroke="${BARWY.tusz}" stroke-width="2.1" stroke-linejoin="miter"/>`,
     );
+    if (q.dach) {
+      const [k1, k2] = q.dach.kalenica;
+      c.push(`<path d="${linia([k1, k2])}" fill="none" stroke="${BARWY.tusz}" stroke-width="1.3"/>`);
+    }
     if (q.cofnieta) c.push(`<path d="${sciezka([q.cofnieta])}" fill="none" stroke="${BARWY.tusz}" stroke-width=".9"/>`);
     const p = punktWewnetrzny([q.rzut]);
     const R = Math.max(pismo * 1.05, Math.min(pismo * 1.7, 4.4 * s));
-    const opis = rzymska(q.kondygnacje);
+    // Poddasze zapisuje się na mapach po plusie: „I+p”.
+    const opis = q.dach?.poddasze ? `${rzymska(q.kondygnacje - 1)}+p` : rzymska(q.kondygnacje);
     c.push(
       `<rect x="${f(X(p) - R * (0.55 + opis.length * 0.26))}" y="${f(Y(p) - R * 0.68)}" width="${f(R * (1.1 + opis.length * 0.52))}" height="${f(R * 1.36)}" fill="#fff"/>`,
       tekst({ x: X(p), y: Y(p) }, opis, R, `font-weight="600" fill="${BARWY.tusz}"`),
@@ -307,7 +312,7 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
         : []),
       ...(o.istniejace?.some((q) => q.zostaje)
         ? [
-            [`<rect width="14" height="10" fill="#d5dade" stroke="${BARWY.tusz}" stroke-width="1.2"/>`, 'już stoi'] as [
+            [`<rect width="14" height="10" fill="#efe3c9" stroke="${BARWY.tusz}" stroke-width="1.2"/>`, 'już stoi'] as [
               string,
               string,
             ],

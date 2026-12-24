@@ -1,18 +1,19 @@
 import type { Analiza, Teren } from '../analiza.js';
 import type { ProjektZDxf } from '../cad/projekt.js';
-import type { OdczytanyLimit, OdczytLimitow } from '../data/limity.js';
+import type { OdczytanaZasada, OdczytanyLimit, OdczytLimitow } from '../data/limity.js';
 import type { PlanOgolny, StanPlanistyczny, StrefaPog } from '../data/plany.js';
 import { niebudowlany } from '../data/symbole.js';
 import type { Transakcja } from '../data/transakcje.js';
 import { POZA_ZASIEGIEM, type Zagrozenie } from '../data/zagrozenia.js';
 import type { PrzedzialCeny } from '../engine/cena.js';
-import { ocenIstniejace, type StanIstniejacy, type StojacyBudynek } from '../engine/istniejace.js';
+import { ocenIstniejace } from '../engine/istniejace.js';
 import { uzytkowa } from '../engine/pum.js';
 import { czyDomy, RODZAJE } from '../engine/rodzaje.js';
 import type { Wariant, Zabudowa } from '../engine/typy.js';
 import { czasPozwolenia, WZORCE } from '../engine/wzorce.js';
 import { przepis } from '../law/zrodla.js';
 import { dokladnosc, pl, proc } from './podpis.js';
+import { opisBudynku, opisZastanych } from './zastane.js';
 
 export { dokladnosc, pl, proc, SPRAWDZ, zastrzezenie } from './podpis.js';
 
@@ -59,55 +60,13 @@ export function opisDzialki(t: Teren): string {
   );
 }
 
-const jedenBudynek = (b: StojacyBudynek): string =>
-  [
-    `${b.opis}${b.zabytek ? ' (ZABYTEK na mapie topograficznej)' : ''}, ${pl(b.zabudowa)} m² zabudowy`,
-    b.kondygnacje !== undefined
-      ? `${b.kondygnacje} kond. nadziemne${b.podziemne ? ` i ${b.podziemne} podziemna` : ''}`
-      : 'liczba kondygnacji nieznana',
-    b.calkowita !== undefined && `ok. ${pl(b.calkowita)} m² powierzchni całkowitej`,
-    b.uzytkowa !== undefined && `z tego ok. ${pl(b.uzytkowa)} m² mieszkalnej (szacunek)`,
-    b.czesciowo && 'stoi też na sąsiedniej działce',
-  ]
-    .filter(Boolean)
-    .join(', ');
-
 /** Co już stoi. Bez tego koncepcja wyglądałaby jak plan pustego pola. */
 function stoiNaDzialce(t: Teren): string {
   if (!t.osm) return 'Zabudowa działki: nie udało się sprawdzić, co na niej stoi.';
   const s = ocenIstniejace(t.osm.naDzialce, t.dzialka);
   if (!s) return 'Zabudowa działki: w ewidencji i na mapie nie widać na niej budynków.';
   const intensywnosc = s.niepelne ? '' : `, intensywność ok. ${pl(s.calkowita / t.dzialka.powierzchnia, 2)}`;
-  return `NA DZIAŁCE STOI: ${s.budynki.slice(0, 8).map(jedenBudynek).join('; ')}${s.budynki.length > 8 ? ` i ${s.budynki.length - 8} mniejszych` : ''}. Razem ${proc(s.zabudowa / t.dzialka.powierzchnia)} działki${intensywnosc}.`;
-}
-
-/** To, co stoi, wobec wyniku: czy zostaje, ile zabiera z limitów i co dałaby rozbiórka. */
-function opisIstniejacych(s: StanIstniejacy | undefined, a: Analiza): string | false {
-  if (!s) return false;
-  const A = a.wynik.dzialka.powierzchnia;
-  const [zostaja, znikaja] = [s.budynki.filter((b) => b.zostaje), s.budynki.filter((b) => !b.zostaje)];
-  const nowy = a.wynik.warianty[0];
-  const nazwy = (l: StojacyBudynek[]) =>
-    l
-      .slice(0, 4)
-      .map((b) => `${b.opis} ${pl(b.zabudowa)} m²`)
-      .join(', ') + (l.length > 4 ? ` i ${l.length - 4} innych` : '');
-  const r = s.drugi;
-  const dzis = s.uzytkowa ? `, a dziś stoi ok. ${pl(s.uzytkowa)} m² mieszkalnej` : '';
-  return linie(
-    zostaja.length > 0 &&
-      `Zostaje: ${nazwy(zostaja)}. Zabiera ${proc(s.zostaje.zabudowa / A)} działki i intensywność ${pl(s.zostaje.calkowita / A, 2)}${s.niepelne ? ' (co najmniej, bo nie znamy wszystkich kondygnacji)' : ''}; poniżej to, co da się dobudować obok.`,
-    znikaja.length > 0 &&
-      `Koncepcja zakłada rozbiórkę: ${nazwy(znikaja)}.${s.uzytkowa && nowy ? ` Dziś stoi ok. ${pl(s.uzytkowa)} m² powierzchni mieszkalnej, więc różnica to ok. ${pl(uzytkowa(nowy.powierzchnie) - s.uzytkowa)} m².` : ''}${znikaja.some((b) => b.zabytek) ? ' UWAGA: wśród nich jest budynek oznaczony jako zabytek, na rozbiórkę potrzebna zgoda konserwatora.' : ''}`,
-    r?.los === 'rozbiorka' &&
-      (r.uzytkowa
-        ? `Po rozbiórce zmieściłoby się ok. ${pl(r.uzytkowa)} m² powierzchni użytkowej (${r.kondygnacje} kond.)${dzis}${s.uzytkowa > r.uzytkowa ? ', więc rozbiórka się nie opłaca' : ''}. Szczegóły: parametr istniejace: rozbiorka.`
-        : `Po rozbiórce przy dzisiejszych odległościach nie zmieściłby się nowy budynek tego typu${dzis}.`),
-    r?.los === 'zostaja' &&
-      (r.uzytkowa
-        ? `Gdyby został, obok zmieściłoby się jeszcze ok. ${pl(r.uzytkowa)} m² powierzchni użytkowej. Szczegóły: parametr istniejace: zostaja.`
-        : 'Gdyby został, obok nic już się nie zmieści.'),
-  );
+  return `NA DZIAŁCE STOI: ${s.budynki.slice(0, 8).map(opisBudynku).join('; ')}${s.budynki.length > 8 ? ` i ${s.budynki.length - 8} mniejszych` : ''}. Razem ${proc(s.zabudowa / t.dzialka.powierzchnia)} działki${intensywnosc}.`;
 }
 
 /** Dokupienie sąsiedniej działki bywa tańsze niż walka o każdy metr na wąskiej, więc podajemy kandydatów. */
@@ -161,6 +120,38 @@ const LIMITY: Record<OdczytanyLimit['pole'], (v: number) => string> = {
   parking: (v) => `parking ${pl(v, 2)}`,
   minDzialka: (v) => `działka od ${pl(v)} m²`,
 };
+const DACHY = { plaski: 'dach płaski', stromy: 'dach stromy', dowolny: 'dach płaski albo stromy' } as const;
+/** Zasada kształtowania zabudowy jednym zwrotem, np. „dach stromy 30–45°”. */
+export function zasadaSlowem(z: OdczytanaZasada): string {
+  switch (z.pole) {
+    case 'dach':
+      return `${DACHY[z.wartosc]}${z.kat ? ` ${z.kat[0] === z.kat[1] ? pl(z.kat[0]) : `${pl(z.kat[0])}–${pl(z.kat[1])}`}°` : ''}`;
+    case 'poddasze':
+      return z.razem
+        ? `${pl(z.razem)}. kondygnacja tylko w poddaszu`
+        : z.wartosc === 'dodatkowe'
+          ? 'poddasze użytkowe ponad liczbę kondygnacji'
+          : 'ostatnia kondygnacja w poddaszu';
+    case 'okap':
+      return `okap do ${pl(z.wartosc, 1)} m`;
+    case 'kalenica':
+      return `z dachem stromym do ${pl(z.wartosc, 1)} m`;
+    case 'front':
+      return `front działki od ${pl(z.wartosc, 1)} m`;
+    case 'elewacja':
+      return `elewacja frontowa do ${pl(z.wartosc, 1)} m`;
+    case 'jedenDom':
+      return 'jeden budynek mieszkalny na działce';
+    case 'bezPodziemia':
+      return 'zakaz kondygnacji podziemnych';
+    case 'minIntensywnosc':
+      return `intensywność od ${pl(z.wartosc, 2)}`;
+    case 'minWysokosc':
+      return `wysokość od ${pl(z.wartosc, 1)} m`;
+    case 'minKondygnacje':
+      return `od ${pl(z.wartosc)} kondygnacji`;
+  }
+}
 const limitSlowem = (l: OdczytanyLimit): string =>
   `${LIMITY[l.pole](l.wartosc)}${l.inne ? ` (w tekście są też: ${l.inne.map((v) => LIMITY[l.pole](v)).join(', ')})` : ''}`;
 
@@ -169,10 +160,12 @@ export function opisOdczytu(o: OdczytLimitow, symbol: string): string | false {
   const zakaz =
     !!o.zakaz &&
     `STOP: uchwała zakazuje stawiania budynków na terenie ${symbol}: „${o.zakaz}”. Sprawdź w tekście niżej, czy zakaz obejmuje całą działkę i jakie są wyjątki. Powiedz o tym użytkownikowi na początku i nie licz PUM, dopóki sam nie zdecyduje.`;
-  if (!o.limity.length) return zakaz;
+  const zasady = o.zasady.length > 0 && `Zasady zabudowy: ${o.zasady.map(zasadaSlowem).join('; ')}.`;
+  if (!o.limity.length) return linie(zakaz, zasady) || false;
   return linie(
     zakaz,
     `Program odczytał dla ${symbol}: ${o.limity.map(limitSlowem).join('; ')}. Porównaj każdą liczbę z tekstem niżej; przy różnicy rację ma uchwała.`,
+    zasady,
     o.wStrefie.length > 0 &&
       `Tylko w strefie z rysunku planu: ${o.wStrefie.map(limitSlowem).join('; ')}. Sprawdź na rysunku, czy działka w niej leży.`,
   );
@@ -312,7 +305,7 @@ export function opisWariantu(w: Wariant, zabudowa: Zabudowa, powiedziane = new S
     .filter((u) => !powiedziane.has(u));
   for (const u of uwagi) powiedziane.add(u);
   return linie(
-    `${w.id} ${w.nazwa}: ${rodzaj.powierzchnia} ${pl(glowna)} m²${p.pum && p.uslugi ? ` + usługi ${pl(p.uslugi)} m²` : ''}${lokale}; ${w.bryly.length} bud. po ${b?.kondygnacje} kond. (${pl(b?.wysokosc ?? 0, 1)} m)`,
+    `${w.id} ${w.nazwa}: ${rodzaj.powierzchnia} ${pl(glowna)} m²${p.pum && p.uslugi ? ` + usługi ${pl(p.uslugi)} m²` : ''}${lokale}; ${w.bryly.length} bud. po ${b?.kondygnacje} kond. (${b?.dach ? `${b.dach.poddasze ? 'ostatnia w poddaszu, ' : ''}dach ${pl(b.dach.kat)}°, okap ${pl(b.dach.okap, 1)} m, kalenica ` : ''}${pl(b?.wysokosc ?? 0, 1)} m)`,
     `  Powierzchnia całkowita ${pl(p.calkowita)} m² (z tego ${proc(uzytkowa(p) / p.calkowita)} użytkowej), zabudowa ${proc(w.udzialZabudowy)}, intensywność ${pl(w.intensywnosc, 2)}, zieleń ${proc(w.zielen)}, parking ${s.podziemne ? `${s.podziemne} w garażu (${w.teren.garaz?.poziomy ?? 1} poz.)` : `${s.naziemne} na terenie`}`,
     `  Ogranicza: ${w.ogranicza}`,
     zle.length > 0 && `  NIEZGODNE: ${zle.map((k) => `${k.nazwa}: ${k.opis} (${k.podstawa})`).join('; ')}`,
@@ -334,7 +327,7 @@ export function opisChlonnosci(a: Analiza): string {
   const powiedziane = new Set<string>();
   return linie(
     `Chłonność, zabudowa ${c.zabudowa}, teren ${pl(c.dzialka.powierzchnia)} m² [analiza ${a.id}]`,
-    opisIstniejacych(c.istniejace, a),
+    ...opisZastanych(c),
     `Limity: ${c.parametry.map((p) => `${p.nazwa.toLowerCase()} ${p.tekst}${p.pochodzenie === 'założenie' ? ' [założenie]' : ''}`).join('; ')}${a.zrodloLimitow ? ` (źródło: ${a.zrodloLimitow})` : ''}`,
     ...c.warianty.map((w) => opisWariantu(w, c.zabudowa, powiedziane)),
     c.dzwignie.length > 0 &&

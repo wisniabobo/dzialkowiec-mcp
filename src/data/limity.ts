@@ -1,4 +1,5 @@
 import type { Zabudowa } from '../engine/typy.js';
+import { TYPY_DOMOW, trafnosc, USLUGI } from './trafnosc.js';
 import {
   cyframi,
   NAZWANY_TEREN,
@@ -11,6 +12,9 @@ import {
   ZACZYNA_SYMBOLEM,
   ZAKAZ_BUDOWY,
 } from './uchwala.js';
+import { type OdczytanaZasada, zasadyZPunktow } from './zasady.js';
+
+export type { OdczytanaZasada } from './zasady.js';
 
 export type PoleLimitu =
   'intensywnosc' | 'zabudowa' | 'zabudowaM2' | 'zielen' | 'wysokosc' | 'kondygnacje' | 'parking' | 'minDzialka';
@@ -27,14 +31,18 @@ export interface OdczytanyLimit {
 
 export interface OdczytLimitow {
   limity: OdczytanyLimit[];
+  /** Dach, poddasze, liczba domów i inne zasady, od których zależy kształt budynku. */
+  zasady: OdczytanaZasada[];
   /** Zasady, które obowiązują tylko w strefie wyznaczonej na rysunku planu. */
   wStrefie: OdczytanyLimit[];
   /** Zdanie, które zakazuje stawiania budynków na tym terenie. */
   zakaz?: string;
 }
 
-interface Punkt {
+export interface Punkt {
   tekst: string;
+  /** Słowa uchwały bez poprawek („III kondygnacje”), do cytatu. */
+  zrodlo?: string;
   /** Z paragrafu o tym terenie, a nie z zasad wspólnych dla całego planu. */
   oTerenie?: boolean;
   naglowek?: string;
@@ -85,28 +93,6 @@ const liczby = (t: string, jednostka: string): Trafienie[] =>
         ),
     );
 
-const MIESZKANIA = pl(/mieszkaln|mieszkaniow|mieszka(?:ń|nia|niach|niami)(?!\w)/i);
-const USLUGI = pl(/usług|biur|handl|sprzedaż/i);
-const PRODUKCJA = pl(/produkc|magazyn|skład(?!\w*się)|\bhal[aei]?\b|logisty/i);
-const TYPY_DOMOW: Partial<Record<Zabudowa, RegExp>> = {
-  jednorodzinna: /woln[oy]\s?-?stoj/i,
-  blizniacza: /bliźnia/i,
-  szeregowa: /szereg|grupow/i,
-};
-
-/** Czy zapis dotyczy tej zabudowy: 3 = wprost, 2 = mieszkań w ogóle, 1 = wszystkiego, 0 = czegoś innego. */
-function trafnosc(t: string, z: Zabudowa): number {
-  if (z === 'magazynowa') return PRODUKCJA.test(t) ? 3 : MIESZKANIA.test(t) || USLUGI.test(t) ? 0 : 1;
-  if (z === 'biurowa' || z === 'handlowa') return USLUGI.test(t) ? 3 : MIESZKANIA.test(t) || PRODUKCJA.test(t) ? 0 : 1;
-  const wielo = /wielorodzinn/i.test(t);
-  const jedno = /jednorodzinn/i.test(t);
-  if (z === 'wielorodzinna')
-    return wielo ? 3 : jedno ? 0 : MIESZKANIA.test(t) ? 2 : USLUGI.test(t) || PRODUKCJA.test(t) ? 0 : 1;
-  const typ = Object.entries(TYPY_DOMOW).filter(([, r]) => r.test(t));
-  if (typ.length) return typ.some(([k]) => k === z) ? 3 : 0;
-  return jedno ? 3 : wielo ? 0 : MIESZKANIA.test(t) ? 2 : USLUGI.test(t) || PRODUKCJA.test(t) ? 0 : 1;
-}
-
 /** Obiekty, których limity łatwo pomylić z limitem budynku. */
 const DODATKI = pl(
   /przeszkod|lotnicz|obiekt\w*,? o któr\w+ mowa|n\. ?p\. ?t|altan|(?<!\w)wiat(?:[aęy]|ami|ach|om)?(?!\w)|garaż|gospodarcz|mał\w+ architekt|ogrodz|nośnik|reklam|szyld|maszt|infrastruktur|sport|budowli|odpad|śmietnik|kiosk|sieci|anten|urządze\w+ (?:techniczn|budowlan)|latar|n\. ?p\. ?m|nad poziom\w* morza|okap|gzyms|attyk|cokoł|(?<!od poziomu )parteru|jednej kondygnacji|akcent|dominant|istniejąc\w+ (?:budyn|obiekt)|lukarn|komin|tymczasow|emitor|inn\w+ niż|pozostał\w+ (?:budynk|obiekt)|nie ?będąc\w* budynk|stanie istniejąc|(?:obiekt|budynk|zabudow)\w* (?:\w+ )?(?:towarzysząc|pomocnicz|uzupełniając)|portiern|łącznik|parterow|części\w* budynk|(?:przeznaczeni\w*|funkcji) (?:dopuszczaln|uzupełniając)/i,
@@ -116,7 +102,9 @@ const WYJATEK_OD = pl(
   /(?:,\s*|\s)(?:z[ae]?\s+)?(?:wyjątkiem|wyłączeniem)|,?\s+oprócz\s|,?\s+(?:przy czym|z tym,? że|z zastrzeżeniem|w tym(?! wysokość)|z czego|o ile|chyba że)\s|,?\s+nie dotyczy\s/i,
 );
 /** „2 kondygnacje, w tym poddasze użytkowe, do 10 m”: poddasze w środku zdania niczego nie wyłącza. */
-const Z_PODDASZEM = pl(/,?\s*\(?w tym,?\s+(?:\w+\s+){0,5}?poddasz\w*(?:\s+użytkow\w+)?\)?/gi);
+const Z_PODDASZEM = pl(
+  /,?\s*\(?w tym,?\s+(?:\w+\s+){0,5}?poddasz\w*(?:\s+użytkow\w+)?\)?|,?\s*\(?(?:przy czym,?\s+|z czego\s+|z których\s+)?(?:ostatni|drug|trzeci|czwart|piąt|najwyższ)\w*\s+(?:kondygnacj\w*\s+)?(?:nadziemn\w*\s+)?(?:\w+\s+){0,4}?(?:poddasz\w*(?:\s+użytkow\w+)?|dachu)\)?/gi,
+);
 const NIE_USTALA = pl(/nie (?:ustala|określa|wyznacza|wprowadza) się|nie występuje potrzeba|bez ograniczeń/i);
 /** Metry, które nie są wysokością: „12 m, w odległości 4 m od granicy”. */
 const INNY_WYMIAR = pl(/(?:odległoś|szerokoś|długoś|głębokoś|promieni|średnic|pasie|rzędn)\w*\s*[^\d]{0,40}$/i);
@@ -156,6 +144,14 @@ const tabela = (t: string): boolean =>
   (t.length > 700 && (t.match(/\d+(?:[.,]\d+)?/g)?.length ?? 0) > t.length / 28) ||
   (t.match(/\d\]?\s+\d{1,2}\.?\s?\p{Lu}\p{Ll}{3}/gu)?.length ?? 0) > 1;
 
+const RZYMSKIE = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+/** „Nie więcej niż II kondygnacje nadziemne” to dwie kondygnacje. */
+const arabskie = (t: string): string =>
+  t.replace(/(?<![\p{L}\d.])([XVI]{1,4})(?=\s+(?:\p{L}+\s+)?kondygnac)/gu, (r) => {
+    const n = RZYMSKIE.indexOf(r) + 1;
+    return n ? String(n) : r;
+  });
+
 const INNY_LIMIT = pl(/intensywnoś|biologicznie|powierzchni\w* zabudow|wysokoś|kondygnacj|miejsc|stanowisk/i);
 /** „4) maksymalną wysokość: a) dla budynków mieszkalnych: – w terenach MW.1–MW.9: 16 m”: szukane słowo bywa dwa piętra wyżej. */
 function nadTerminem(nad: string[], termin: RegExp): string {
@@ -179,6 +175,10 @@ interface Kandydat extends Trafienie {
   kontekst: string;
   waga: number;
   strefa: boolean;
+  /** Z paragrafu o tym terenie, a nie z zasad wspólnych dla całego planu. */
+  wlasny: boolean;
+  /** Zapis mówi wprost o najmniejszej wartości: „od 0,1”, „nie niższa niż 8 m”. */
+  minimum: boolean;
 }
 
 /**
@@ -191,7 +191,7 @@ export function limityZTekstu(
   symbol = '',
 ): OdczytLimitow {
   // Bez paragrafu o tym terenie każda liczba byłaby cudza.
-  if (symbol && !w.znaleziono) return { limity: [], wStrefie: [] };
+  if (symbol && !w.znaleziono) return { limity: [], wStrefie: [], zasady: [] };
   const moj = symbol ? naszTeren(symbol).dotyczy : () => false;
   const nazwany = (t: string) => (NAZWANY_TEREN.test(t) || ZACZYNA_SYMBOLEM.test(t)) && !WYJATEK.test(t);
   /** O czyim terenie jest punkt, mówi najbliższy zapis z symbolem: „§ 19. Obszar C: 6. Teren C4.1U1: a) wysokość…”. */
@@ -210,7 +210,7 @@ export function limityZTekstu(
         if (tabela(p.tekst) || /należy (?:przez to )?rozumieć/i.test(p.tekst)) return false;
         return !symbol || nasz(p, wspolny);
       })
-      .map((p) => ({ ...p, oTerenie, naglowek: naglowek(tekst) }));
+      .map((p) => ({ ...p, tekst: arabskie(p.tekst), zrodlo: p.tekst, oTerenie, naglowek: naglowek(tekst) }));
   });
 
   /** Zapis bez wyjątku albo sam wyjątek, gdy mówi właśnie o tym terenie: „16 m, z wyjątkiem terenu MW.3: 12 m”. */
@@ -307,7 +307,9 @@ export function limityZTekstu(
             waga: oCzym && oCzym * 4 + (moj(kontekst) ? 2 : 0) + (zGory || poczatek < 45 ? 1 : 0),
             // „25 m, a w strefie obniżonej wysokości 16 m”: strefy dotyczy tylko druga liczba.
             strefa: wStrefach || STREFA.test(przed) || (i === wszystkie.length - 1 && STREFA.test(t.slice(q.do))),
-            cytat: jedenWiersz(`${wlasny ? '' : rodzic} ${p.tekst}`)
+            wlasny: !!p.oTerenie,
+            minimum: minTu || (minCzolo && !maksTu),
+            cytat: jedenWiersz(`${wlasny ? '' : rodzic} ${p.zrodlo ?? p.tekst}`)
               .replace(/^\S{1,4}[).]\s*/, '')
               .slice(0, 260),
           },
@@ -317,6 +319,18 @@ export function limityZTekstu(
 
   const limity: OdczytanyLimit[] = [];
   const wStrefie: OdczytanyLimit[] = [];
+  const zasady = zasadyZPunktow(lista, zabudowa, (t) => !!symbol && NAZWANY_TEREN.test(t) && !moj(t));
+  /** Najmniejsza wartość z zakresu: „od 3 do 4 kondygnacji”. Nie może być większa od limitu. */
+  const najmniej = (pole: 'minIntensywnosc' | 'minWysokosc' | 'minKondygnacje', limit: PoleLimitu, k: Kandydat[]) => {
+    const [x] = k
+      // „Pergole na wysokości nie niższej niż 4,5 m” i prześwity bram to nie wysokość budynku.
+      .filter(
+        (q) => q.minimum && !q.strefa && q.waga > 0 && !/element|prześwit|przejści|przejazd|łączeni/i.test(q.cytat),
+      )
+      .sort((a, b) => b.waga - a.waga || a.v - b.v);
+    const gora = limity.find((l) => l.pole === limit)?.wartosc;
+    if (x && gora !== undefined && x.v <= gora) zasady.push({ pole, wartosc: x.v, cytat: x.cytat });
+  };
   /** Najtrafniejszy zapis; przy kilku równie trafnych ten, który bardziej ogranicza. Pozostałe wartości zostają jako `inne`. */
   const dodaj = (pole: PoleLimitu, k: Kandydat[], ostrzejszy: 'mniejszy' | 'wiekszy', dzielnik = 1): boolean => {
     const wybierz = (z: Kandydat[]): OdczytanyLimit | undefined => {
@@ -327,7 +341,11 @@ export function limityZTekstu(
       const inne = [...new Set(rowne.map((y) => y.v))].filter((v) => v !== x.v).map((v) => v / dzielnik);
       return { pole, wartosc: x.v / dzielnik, cytat: x.cytat, ...(inne.length ? { inne } : {}) };
     };
-    const wszedzie = wybierz(k.filter((x) => !x.strefa));
+    // Ogólny zakaz budynków powyżej 20 m nie zastąpi „do 9 m” z paragrafu o tym terenie, nawet gdy pada w nim słowo
+    // „strefa”: wtedy to strefa planu, czyli po prostu ten teren.
+    const wszedzieK = k.filter((x) => !x.strefa);
+    const wlasneStrefy = wszedzieK.some((x) => x.wlasny) ? [] : k.filter((x) => x.strefa && x.wlasny && x.waga);
+    const wszedzie = wybierz(wszedzieK.length && wlasneStrefy.length ? wlasneStrefy : wszedzieK);
     const strefowy = wybierz(k.filter((x) => x.strefa));
     if (wszedzie) limity.push(wszedzie);
     if (strefowy && strefowy.wartosc !== wszedzie?.wartosc) wStrefie.push(strefowy);
@@ -335,15 +353,12 @@ export function limityZTekstu(
   };
 
   const BEZ_JEDNOSTKI = '(?![\\d%]|[.,]\\d|\\s*(?:%|m\\b|m²|m2|kondyg|miejsc|proc|°|stop))';
-  const intensywnosci = znajdz(
-    pl(/intensywnoś\w*(?: \w+){0,2}? zabudowy|wskaźnik\w* intensywnoś\w*/i),
-    BEZ_JEDNOSTKI,
-    [0.02, 15],
-    'gora',
-  );
+  const INTENSYWNOSC = pl(/intensywnoś\w*(?: \w+){0,2}? zabudowy|wskaźnik\w* intensywnoś\w*/i);
+  const intensywnosci = znajdz(INTENSYWNOSC, BEZ_JEDNOSTKI, [0.02, 15], 'gora');
   // Silnik liczy intensywność nadziemną, więc gdy plan podaje obie, ta jest właściwa.
   const nadziemne = intensywnosci.filter((k) => /nadziemn/i.test(k.cytat));
   dodaj('intensywnosc', nadziemne.length ? nadziemne : intensywnosci, 'mniejszy');
+  najmniej('minIntensywnosc', 'intensywnosc', znajdz(INTENSYWNOSC, BEZ_JEDNOSTKI, [0.01, 10], 'dol'));
 
   /** Udział zapisany w procentach albo ułamkiem: „30%”, „0,30”. */
   const udzialy = (termin: RegExp, rodzaj: 'gora' | 'dol', skad: 'po' | 'przed'): Kandydat[] => {
@@ -373,13 +388,22 @@ export function limityZTekstu(
   );
 
   const WYSOKOSC = pl(/wysokoś\w*|wymiar\w* pionow\w*/i);
-  const wysokosci = znajdz(WYSOKOSC, 'm(?![²2\\p{L}\\d])', [3, 200], 'gora');
+  const METRY = 'm(?![²2\\p{L}\\d])';
+  const wysokosci = znajdz(WYSOKOSC, METRY, [3, 200], 'gora');
   // Narzędzie rysuje dach płaski, a ten ma często własny, niższy limit. „Wysokość zabudowy 21 m, w tym budynków 16 m”:
   // pierwsza liczba obejmuje kominy i maszty, więc dla budynku wiąże druga.
   const wezsze = [/płaski/i, /wysokoś\S* budynk/i]
     .map((r) => wysokosci.filter((k) => r.test(k.kontekst)))
     .find((k) => k.some((x) => x.waga >= Math.max(...wysokosci.map((y) => y.waga)) - 1));
   dodaj('wysokosc', wezsze ?? wysokosci, 'mniejszy');
+  najmniej('minWysokosc', 'wysokosc', znajdz(WYSOKOSC, METRY, [2.5, 100], 'dol'));
+  // „Przy dachu płaskim 8 m, przy dwuspadowym 10 m”: druga liczba przyda się, gdy plan dopuszcza oba dachy.
+  const plaska = limity.find((l) => l.pole === 'wysokosc')?.wartosc;
+  const stroma = wysokosci
+    .filter((k) => !k.strefa && k.waga > 0 && /strom|spadow|kaleni/i.test(k.kontekst))
+    .sort((a, b) => b.waga - a.waga || a.v - b.v)[0];
+  if (wezsze && plaska !== undefined && stroma && stroma.v > plaska)
+    zasady.push({ pole: 'kalenica', wartosc: stroma.v, cytat: stroma.cytat });
   const KONDYGNACJE = pl(/wysokoś\w*|kondygnacj\w*/i);
   const kondygnacje = [
     ...znajdz(KONDYGNACJE, 'kondygn\\p{L}*(?! podziemn)', [2, 60], 'gora', 'caly'),
@@ -392,6 +416,18 @@ export function limityZTekstu(
   ];
   const przyPlaskim = kondygnacje.filter((k) => /płaski/i.test(k.kontekst));
   dodaj('kondygnacje', przyPlaskim.length ? przyPlaskim : kondygnacje, 'mniejszy');
+  najmniej(
+    'minKondygnacje',
+    'kondygnacje',
+    znajdz(KONDYGNACJE, 'kondygn\\p{L}*(?! podziemn)', [2, 20], 'dol', 'caly').concat(
+      znajdz(
+        pl(/(?:liczb\w+|ilość|o liczbie) kondygnacj\w*(?: nadziemn\w+)?/i),
+        '(?![\\d%]|[.,]\\d|\\s*(?:%|m\\b|m²|m2|miejsc))',
+        [2, 20],
+        'dol',
+      ),
+    ),
+  );
   if (TYPY_DOMOW[zabudowa])
     dodaj(
       'minDzialka',
@@ -418,6 +454,7 @@ export function limityZTekstu(
   return {
     limity: sprzeczne ? limity.filter((l) => l.pole !== 'wysokosc' && l.pole !== 'kondygnacje') : limity,
     wStrefie,
+    zasady,
     ...(zakaz ? { zakaz } : {}),
   };
 }

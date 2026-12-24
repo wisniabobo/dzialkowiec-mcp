@@ -96,7 +96,8 @@ function streszczenie(s: Arkusze, d: DanePdf): void {
     po: 8,
   });
   const fakty = najwazniejsze(d);
-  if (w) {
+  // Gdy nic nowego się nie mieści, a coś stoi, na okładce jest stan dzisiejszy.
+  if (scena.warianty.length) {
     // Obraz dostaje tyle miejsca, ile zostaje po tekście: streszczenie ma się zmieścić na jednej stronie.
     const tresc = d.wniosek
       ? d.wniosek.split(/\n+/).reduce((h, x) => h + s.wysokosc(x, { szer: POLE.w, r: 10.6 }) + 5, 0)
@@ -107,7 +108,7 @@ function streszczenie(s: Arkusze, d: DanePdf): void {
     const szer = Math.min(POLE.w, (wolne * W) / H);
     const h = s.svg(obraz, POLE.x + (POLE.w - szer) / 2, szer);
     s.y += h + 6;
-    s.kafle(kafleWariantu(a, w));
+    if (w) s.kafle(kafleWariantu(a, w));
   }
   if (d.wniosek) {
     s.naglowek('Wniosek');
@@ -136,7 +137,11 @@ function kafleWariantu(a: Analiza, w: Wariant): [string, string, string][] {
           '',
         ]
       : ['Budynki', pl(w.bryly.length), `zabudowa ${proc(w.udzialZabudowy)}`],
-    ['Kondygnacje', pl(w.bryly[0]?.kondygnacje ?? 0), `${pl(w.bryly[0]?.wysokosc ?? 0, 1)} m`],
+    [
+      'Kondygnacje',
+      pl(w.bryly[0]?.kondygnacje ?? 0),
+      `${pl(w.bryly[0]?.wysokosc ?? 0, 1)} m${w.bryly[0]?.dach?.poddasze ? ', z poddaszem' : ''}`,
+    ],
     [
       'Miejsca postojowe',
       pl(m.podziemne || m.naziemne),
@@ -156,6 +161,12 @@ function najwazniejsze(d: DanePdf): [string, string][] {
   const grozne = z.filter((x) => x.poziom === 'stop');
   const uwagi = z.filter((x) => x.poziom === 'uwaga');
   const wiersze: [string, string][] = [['Plan', opisPlanu(p).split('\n').slice(0, 2).join(' ')]];
+  const zastane = d.scena.zastane;
+  if (zastane?.length)
+    wiersze.push([
+      'Co już stoi',
+      zastane.map((x) => `${x.charAt(0).toUpperCase()}${x.slice(1)}${/[.!]$/.test(x) ? '' : '.'}`).join(' '),
+    ]);
   if (w) {
     wiersze.push([
       'Co się zmieści',
@@ -249,6 +260,14 @@ function warianty(s: Arkusze, d: DanePdf): void {
       wiersz(r.skrot, (x) => `${pl(glowna(a, x))} m²`),
       ...(r.mieszkalny ? [wiersz(czyDomy(a.wynik.zabudowa) ? 'Domy' : 'Mieszkania', (x) => pl(x.mieszkania))] : []),
       wiersz('Budynki × kondygnacje', (x) => `${x.bryly.length} × ${x.bryly[0]?.kondygnacje}`),
+      ...(w.some((x) => x.bryly[0]?.dach)
+        ? [
+            wiersz('Dach', (x) => {
+              const d = x.bryly[0]?.dach;
+              return d ? `${pl(d.kat)}°, okap ${pl(d.okap, 1)} m` : 'płaski';
+            }),
+          ]
+        : []),
       wiersz('Powierzchnia całkowita', (x) => `${pl(x.powierzchnie.calkowita)} m²`),
       wiersz('Powierzchnia zabudowy', (x) => `${pl(x.powierzchnie.zabudowy)} m² (${proc(x.udzialZabudowy)})`),
       wiersz('Zieleń', (x) => proc(x.zielen)),
@@ -292,6 +311,7 @@ function skadLiczba(s: Arkusze, d: DanePdf, w: Wariant): void {
       ...minus('Ściany zewnętrzne z ociepleniem', p.scianyZewnetrzne),
       ...minus(czyDomy(a.wynik.zabudowa) ? 'Schody' : 'Klatki schodowe, windy, wejścia', p.komunikacja),
       ...minus('Rowerownia i pomieszczenia techniczne', p.pomocnicze),
+      ...minus('Poddasze pod niskimi skosami (poniżej 1,40 m w całości, do 2,20 m w połowie)', p.skosy),
       ...minus('Ściany wewnętrzne i szachty', p.przegrody),
       ...(r.mieszkalny ? minus('Lokale usługowe na parterze', p.uslugi) : []),
       [

@@ -21,6 +21,7 @@ export interface StojacyBudynek {
   /** Stoi częściowo na cudzej działce. */
   czesciowo?: boolean;
   zostaje: boolean;
+  mieszkalny: boolean;
   rzut: Obszar;
   wysokosc: number;
 }
@@ -33,8 +34,8 @@ export interface StanIstniejacy {
   uzytkowa: number;
   /** Nie znamy kondygnacji każdego budynku, więc powierzchnia całkowita jest zaniżona. */
   niepelne: boolean;
-  /** Ile zabierają z limitów budynki, które zostają [m²]. */
-  zostaje: { zabudowa: number; calkowita: number };
+  /** Ile zabierają z limitów budynki, które zostają [m²]; `domy` to te, w których się mieszka. */
+  zostaje: { zabudowa: number; calkowita: number; domy: number };
   /** Drugi scenariusz: rozbiórka tego, co zostaje, albo dobudowa obok tego, co miało zniknąć. */
   drugi?: { los: LosBudynkow; uzytkowa: number; mieszkania: number; kondygnacje: number };
 }
@@ -83,6 +84,7 @@ function opisz(b: BudynekIstniejacy, d: Dzialka, los: LosBudynkow | undefined): 
     zabytek: b.zabytek,
     czesciowo: b.naTerenie < 0.97 * b.powierzchnia || undefined,
     zostaje: los ? los === 'zostaja' : zostajeDomyslnie(b),
+    mieszkalny,
     rzut: b.rzut,
     wysokosc: b.wysokosc,
   };
@@ -108,6 +110,7 @@ export function ocenIstniejace(
       zabudowa: razem((b) => b.zabudowa, zostaja),
       // Bez danych o piętrach przyjmujemy jedną kondygnację: mniej na pewno nie ma.
       calkowita: razem((b) => b.calkowita ?? b.zabudowa, zostaja),
+      domy: zostaja.filter((b) => b.mieszkalny).length,
     },
   };
 }

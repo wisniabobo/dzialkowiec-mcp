@@ -1,6 +1,6 @@
 import { BladZrodla } from './data/blad.js';
 import type { Ewidencja } from './data/egib.js';
-import type { OdczytanyLimit } from './data/limity.js';
+import type { OdczytanaZasada, OdczytanyLimit, OdczytLimitow } from './data/limity.js';
 import type { OtoczenieOsm } from './data/osm.js';
 import type { PlanMiejscowy, StanPlanistyczny } from './data/plany.js';
 import type { Sasiad } from './data/sasiedztwo.js';
@@ -130,7 +130,7 @@ export function zapytanie(t: Teren, p: ParametryChlonnosci): ZapytanieChlonnosci
     dzialka,
     zabudowa: p.zabudowa,
     ustalenia: p.ustalenia,
-    zalozenia: p.zalozenia,
+    zalozenia: { ...p.zalozenia, ileDzialek: t.ewid.length },
     // Gdy plan podaje linię zabudowy, to ona rozstrzyga o odsunięciu od drogi.
     otoczenie: {
       budynki: t.osm?.budynki ?? [],
@@ -173,19 +173,63 @@ export function zabudowaZSymbolu(symbol = ''): Zabudowa | undefined {
   return /^P/.test(s) ? 'magazynowa' : undefined;
 }
 
-/** Odczytane limity w postaci, której potrzebuje silnik. Limit w metrach kwadratowych przeliczamy na udział działki. */
-export function ustaleniaZLimitow(l: OdczytanyLimit[], z: Zabudowa, powierzchnia: number): Ustalenia {
-  const v = Object.fromEntries(l.map((x) => [x.pole, x.wartosc])) as Partial<Record<OdczytanyLimit['pole'], number>>;
+/** Ile kondygnacji razem i ile z nich pełnych, gdy uchwała mówi o poddaszu. */
+function zPoddaszem(
+  k: number | undefined,
+  p: Extract<OdczytanaZasada, { pole: 'poddasze' }> | undefined,
+): { razem?: number; pelne?: number } {
+  if (!p) return { razem: k };
+  // „II kondygnacje, a przy dachu stromym III w poddaszu”: numer kondygnacji mówi, ile ich jest razem.
+  if (p.razem && p.razem >= (k ?? 0)) return { razem: p.razem, pelne: p.razem - 1 };
+  // „2 kondygnacje i poddasze”, a obok wyższy limit dla innej zabudowy: nie wiadomo, który jest nasz.
+  if (p.razem && p.wartosc === 'dodatkowe') return { razem: k };
+  // „Parter z poddaszem” bez liczby kondygnacji to jedna pełna i poddasze.
+  if (p.wartosc === 'dodatkowe') return { razem: (k ?? 1) + 1, pelne: k ?? 1 };
+  return k !== undefined && k > 1 ? { razem: k, pelne: k - 1 } : { razem: k };
+}
+
+/** Odczyt uchwały w postaci, której potrzebuje silnik. Limit w metrach kwadratowych przeliczamy na udział działki. */
+export function ustaleniaZLimitow(
+  { limity, zasady }: Pick<OdczytLimitow, 'limity' | 'zasady'>,
+  z: Zabudowa,
+  powierzchnia: number,
+): Ustalenia {
+  const v = Object.fromEntries(limity.map((x) => [x.pole, x.wartosc])) as Partial<
+    Record<OdczytanyLimit['pole'], number>
+  >;
+  const zasada = <P extends OdczytanaZasada['pole']>(pole: P) =>
+    zasady.find((x): x is Extract<OdczytanaZasada, { pole: P }> => x.pole === pole);
+  const metry = (
+    pole: 'okap' | 'kalenica' | 'front' | 'elewacja' | 'minIntensywnosc' | 'minWysokosc' | 'minKondygnacje',
+  ) => zasady.find((x) => x.pole === pole)?.wartosc as number | undefined;
+  const jest = (pole: OdczytanaZasada['pole']) => zasady.some((x) => x.pole === pole) || undefined;
   const zMetrow = v.zabudowaM2 && powierzchnia > 0 ? Math.min(1, v.zabudowaM2 / powierzchnia) : undefined;
   const zabudowa =
     zMetrow !== undefined && v.zabudowa !== undefined ? Math.min(zMetrow, v.zabudowa) : (v.zabudowa ?? zMetrow);
+  const dach = zasada('dach');
+  const okap = metry('okap');
+  const { razem, pelne } = zPoddaszem(v.kondygnacje, zasada('poddasze'));
+  // Poddasze i okap wyraźnie niższy od kalenicy znaczą dach stromy, choćby uchwała go nie nazwała.
+  const zNiskimOkapem = okap !== undefined && v.wysokosc !== undefined && v.wysokosc - okap >= 2.5;
   const u: Ustalenia = {
     intensywnosc: v.intensywnosc,
     zabudowa,
     zielen: v.zielen,
     wysokosc: v.wysokosc,
-    kondygnacje: v.kondygnacje,
+    kondygnacje: razem,
+    pelneKondygnacje: pelne,
     minDzialka: v.minDzialka,
+    dach: dach?.wartosc ?? (pelne !== undefined || zNiskimOkapem ? 'stromy' : undefined),
+    katDachu: dach?.kat,
+    okap,
+    wysokoscStromy: metry('kalenica'),
+    jedenDom: jest('jedenDom'),
+    minFront: metry('front'),
+    maksElewacja: metry('elewacja'),
+    bezPodziemia: jest('bezPodziemia'),
+    minIntensywnosc: metry('minIntensywnosc'),
+    minWysokosc: metry('minWysokosc'),
+    minKondygnacje: metry('minKondygnacje'),
     ...(RODZAJE[z].mieszkalny ? { miejscNaMieszkanie: v.parking } : { miejscNa100m2: v.parking }),
   };
   return Object.fromEntries(Object.entries(u).filter(([, x]) => x !== undefined));

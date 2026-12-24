@@ -33,7 +33,16 @@ export function geojson(a: Analiza, w: Wariant | undefined, podpis = zastrzezeni
         powierzchnia_m2: Math.round(d.powierzchnia),
       }),
       ...wiele('obszar_zabudowy', a.wynik.obszarZabudowy),
-      ...(w?.bryly ?? []).map((b) => obiekt('budynek', b.rzut, { kondygnacje: b.kondygnacje, wysokosc_m: b.wysokosc })),
+      ...(a.wynik.istniejace?.budynki ?? []).flatMap((b) =>
+        wiele('budynek_istniejacy', b.rzut, { opis: b.opis, kondygnacje: b.kondygnacje, zostaje: b.zostaje }),
+      ),
+      ...(w?.bryly ?? []).map((b) =>
+        obiekt('budynek', b.rzut, {
+          kondygnacje: b.kondygnacje,
+          wysokosc_m: b.wysokosc,
+          ...(b.dach ? { dach_stopnie: b.dach.kat, okap_m: b.dach.okap, poddasze: b.dach.poddasze } : {}),
+        }),
+      ),
       ...(t?.parkingi ?? []).flatMap((g) => [
         ...g.stanowiska.map((s) => obiekt('miejsce_postojowe', s)),
         obiekt('droga_manewrowa', g.manewrowa),
@@ -63,12 +72,17 @@ export function csv(a: Analiza, podpis = zastrzezenie()): string {
   dodaj('Budynki', (w) => String(w.bryly.length));
   dodaj('Kondygnacje nadziemne', (w) => String(w.bryly[0]?.kondygnacje ?? 0));
   dodaj('Wysokość [m]', (w) => l(w.bryly[0]?.wysokosc ?? 0, 1));
+  dodaj('Dach', (w) => {
+    const d = w.bryly[0]?.dach;
+    return d ? `${l(d.kat)}°, okap ${l(d.okap, 1)} m${d.poddasze ? ', poddasze użytkowe' : ''}` : 'płaski';
+  });
   dodaj('Powierzchnia zabudowy [m²]', (w) => l(w.powierzchnie.zabudowy));
   dodaj('Powierzchnia całkowita nadziemna [m²]', (w) => l(w.powierzchnie.calkowita));
   dodaj('  ściany zewnętrzne [m²]', (w) => l(w.powierzchnie.scianyZewnetrzne));
   dodaj('  klatki, windy, wejścia [m²]', (w) => l(w.powierzchnie.komunikacja));
   dodaj('  rowerownia i pomieszczenia techniczne [m²]', (w) => l(w.powierzchnie.pomocnicze));
   dodaj('  ściany wewnętrzne i szachty [m²]', (w) => l(w.powierzchnie.przegrody));
+  dodaj('  poddasze pod niskimi skosami [m²]', (w) => l(w.powierzchnie.skosy));
   dodaj('PUM / powierzchnia całkowita', (w) => l(w.powierzchnie.pum / w.powierzchnie.calkowita, 3));
   dodaj('Intensywność nadziemna', (w) => l(w.intensywnosc, 2));
   dodaj('Udział zabudowy [%]', (w) => l(w.udzialZabudowy * 100, 1));

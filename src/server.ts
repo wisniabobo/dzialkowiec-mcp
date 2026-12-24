@@ -118,6 +118,14 @@ const parametry = {
   parkowanie: z.enum(['auto', 'naziemne', 'podziemne']).optional(),
   parter_uslugowy: z.boolean().optional(),
   min_dzialka: z.number().positive().optional().describe('m² na dom'),
+  dach: z.enum(['plaski', 'stromy', 'dowolny']).optional(),
+  kat_dachu: z.string().max(12).optional().describe('stopnie, np. „30-45”'),
+  okap: z.number().positive().max(60).optional().describe('m, najwyższy okap'),
+  w_poddaszu: z.boolean().optional().describe('ostatnia z podanych kondygnacji tylko w poddaszu'),
+  jeden_dom: z.boolean().optional().describe('plan pozwala na jeden dom na działce'),
+  min_front: z.number().positive().max(200).optional().describe('m, front nowej działki'),
+  elewacja: z.number().positive().max(300).optional().describe('m, najdłuższa elewacja frontowa'),
+  bez_podziemia: z.boolean().optional(),
   symbol: z
     .string()
     .max(24)
@@ -172,7 +180,7 @@ async function limityBezPodania(
       );
     if (z)
       return {
-        ustalenia: A.ustaleniaZLimitow(z.limity, zabudowa, t.dzialka.powierzchnia),
+        ustalenia: A.ustaleniaZLimitow(z, zabudowa, t.dzialka.powierzchnia),
         opis: `uchwała dla terenu ${z.symbol}, odczyt automatyczny, do sprawdzenia z tekstem: ${z.url}`,
       };
   }
@@ -206,7 +214,7 @@ async function dolozZUchwaly(
   podane: Ustalenia,
 ): Promise<{ ustalenia: Ustalenia; opis: string }> {
   const z = s.mpzp.jest === false ? null : await zUchwaly(t, s, zabudowa, symbol, 8000);
-  const zPlanu = z ? A.ustaleniaZLimitow(z.limity, zabudowa, t.dzialka.powierzchnia) : {};
+  const zPlanu = z ? A.ustaleniaZLimitow(z, zabudowa, t.dzialka.powierzchnia) : {};
   const nowe = Object.fromEntries(
     Object.entries(zPlanu).filter(([k, v]) => v !== undefined && podane[k as keyof Ustalenia] === undefined),
   ) as Ustalenia;

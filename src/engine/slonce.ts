@@ -9,6 +9,7 @@ import {
   ramkaObszaru,
 } from '../geo/geometria.js';
 import * as WT from '../law/wt.js';
+import { stopnieDachu } from './dach.js';
 import type { Bryla, BudynekSasiada, Naslonecznienie } from './typy.js';
 
 /** Położenie Słońca: kierunek poziomy (wektor jednostkowy) i tangens wysokości nad horyzontem. */
@@ -64,6 +65,15 @@ export const przeszkoda = (rzut: Obszar, wysokosc: number): Przeszkoda => ({
   wysokosc,
   ramka: ramkaObszaru(rzut),
 });
+
+/** Budynek jako przeszkoda dla światła: pudełko, a pod dachem stromym ściany po okap i połacie w kilku stopniach. */
+export const przeszkodyBryly = (b: Pick<Bryla, 'rzut' | 'wysokosc' | 'dach'>): Przeszkoda[] =>
+  b.dach
+    ? [
+        przeszkoda([b.rzut], b.dach.okap),
+        ...stopnieDachu(b.rzut, b.dach.okap, b.wysokosc).map((s) => przeszkoda(s.rzut, s.wysokosc)),
+      ]
+    : [przeszkoda([b.rzut], b.wysokosc)];
 
 const trafiaWRamke = (p: Punkt, dx: number, dy: number, r: Prostokat, zasieg: number): boolean => {
   let t0 = 0;
@@ -199,7 +209,7 @@ export function zbadajSlonce(
 ): Naslonecznienie & { przeslonieteUdzial: number; sasiedziPrzeslonieci: number; bezSlonca: number } {
   const wymagane = srodmiejska ? WT.NASLONECZNIENIE.godzinySrodmiejska : WT.NASLONECZNIENIE.godziny;
   const obce = sasiedzi.map((s) => przeszkoda(s.rzut, s.wysokosc));
-  const nowe = bryly.map((b) => przeszkoda([b.rzut], b.wysokosc));
+  const nowe = bryly.flatMap(przeszkodyBryly);
   const wszystko = [...obce, ...nowe];
 
   let dobra = 0;

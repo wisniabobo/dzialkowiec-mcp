@@ -155,9 +155,10 @@ class Widok {
   /** Punkty, które mają być widoczne: narożniki działki i dachy najwyższego wariantu. */
   private punkty(): Vector3[] {
     const h = Math.max(...this.d.warianty.map((w) => w.wysokosc));
+    const wysokie = [...(this.d.warianty[0]?.bryly ?? []), ...this.d.sasiedzi.filter((b) => b.w)];
     return [
       ...this.d.obrys.flat().map(([x, y]) => new Vector3(x, 0, -y)),
-      ...(this.d.warianty[0]?.bryly ?? []).flatMap((b) => b.r.map(([x, y]) => new Vector3(x, h, -y))),
+      ...wysokie.flatMap((b) => b.r.map(([x, y]) => new Vector3(x, h, -y))),
     ];
   }
 
@@ -288,7 +289,12 @@ class Widok {
     for (const b of w.bryly) {
       const srodek = (i: 0 | 1) => b.r.reduce((s, v) => s + v[i], 0) / b.r.length;
       const [x, y] = b.o ?? [srodek(0), srodek(1)];
-      dodaj(rzymska(b.n), new Vector3(x, b.h + 3, -y), 'kond');
+      dodaj(b.d?.p ? `${rzymska(b.n - 1)}+p` : rzymska(b.n), new Vector3(x, b.h + 3, -y), 'kond');
+    }
+    for (const b of this.d.sasiedzi) {
+      if (!b.w) continue;
+      const srodek = (i: 0 | 1) => b.r.reduce((s, v) => s + v[i], 0) / b.r.length;
+      dodaj(b.n ? `stoi, ${rzymska(b.n)}` : 'stoi', new Vector3(srodek(0), b.h + 3, -srodek(1)), 'kond');
     }
     this.odswiez();
   }
@@ -551,7 +557,13 @@ function wariant(i: number) {
   if (g) g.hidden = !w.garaz;
   const limit = (n: string) => scena?.parametry.find((p) => p.nazwa.startsWith(n))?.tekst.replace(/ \(.*\)/, '') ?? '';
   const m = w.miejsca;
-  const pola: [string, string, string][] = [
+  const dzisiaj: [string, string, string][] = [
+    ['Mieszkania dziś', w.uzytkowa ? `ok. ${pl(w.uzytkowa)} m²` : 'brak danych', 'szacunek z obrysu i pięter'],
+    ['Kondygnacje', w.kondygnacje ? pl(w.kondygnacje) : 'brak danych', `ok. ${pl(w.wysokosc)} m wys.`],
+    ['Zabudowa', `${pl(w.zabudowa)}%`, limit('Powierzchnia zabudowy')],
+    ['Intensywność', w.intensywnosc ? pl(w.intensywnosc, 2) : 'brak danych', limit('Intensywność')],
+  ];
+  const nowe: [string, string, string][] = [
     [
       w.skrot,
       `${pl(w.uzytkowa)} m²`,
@@ -562,11 +574,16 @@ function wariant(i: number) {
       : w.mieszkania
         ? ['Domy', pl(w.mieszkania), '']
         : ['Budynki', pl(w.bryly.length), `zabudowa ${pl(w.zabudowa)}%`],
-    ['Kondygnacje', pl(w.kondygnacje), `${pl(w.wysokosc, 1)} m wys.`],
+    [
+      'Kondygnacje',
+      pl(w.kondygnacje),
+      `${pl(w.wysokosc, 1)} m wys.${w.bryly[0]?.d ? `, dach ${w.bryly[0].d.k}°` : ''}`,
+    ],
     ['Miejsca postojowe', pl(m.podziemne || m.naziemne), m.podziemne ? `w garażu, ${m.poziomy} poz.` : 'na terenie'],
     ['Zieleń', `${pl(w.zielen)}%`, limit('Powierzchnia biologicznie')],
     ['Intensywność', pl(w.intensywnosc, 2), limit('Intensywność')],
   ];
+  const pola = w.dzis ? dzisiaj : nowe;
   (document.getElementById('tabelka') as HTMLElement).innerHTML = pola
     .map(([a, b, c]) => `<div><dt>${esc(a)}</dt><dd>${esc(b)}</dd><dd>${esc(c)}</dd></div>`)
     .join('');
@@ -576,7 +593,16 @@ function wariant(i: number) {
     `<li class="${x.status}">${esc(x.nazwa)}<small>${esc(x.opis)}${x.podstawa === 'plan' || x.podstawa === 'założenie' ? '' : ` (${esc(x.podstawa)})`}</small></li>`;
   const problemy = k.filter((x) => x.status !== 's');
   const dobre = k.filter((x) => x.status === 's');
-  (document.getElementById('opis') as HTMLElement).innerHTML = `
+  const zastane = scena.zastane?.length
+    ? `<section class="zastane"><h2>Co już tu stoi</h2>${scena.zastane.map((q) => `<p>${esc(q.charAt(0).toUpperCase() + q.slice(1))}${/[.!]$/.test(q) ? '' : '.'}</p>`).join('')}</section>`
+    : '';
+  if (w.dzis) {
+    const nic = scena.warianty.every((q) => q.dzis);
+    (document.getElementById('opis') as HTMLElement).innerHTML =
+      `${zastane}${nic ? `<section><h2>Nowa zabudowa</h2><p>${esc(scena.uwagi.join(' '))}</p></section>` : ''}`;
+    return;
+  }
+  (document.getElementById('opis') as HTMLElement).innerHTML = `${zastane}
 <section><h2>Co nie pozwala zbudować więcej</h2><p>${esc(w.ogranicza.charAt(0).toUpperCase() + w.ogranicza.slice(1))}.</p>${
     scena.dzwignie.length
       ? `<h2>Co dałaby zmiana</h2><ul>${scena.dzwignie.map((q) => `<li class="plus"><span>${esc(q.zmiana)}</span><b>+${pl(q.pum)} m²</b></li>`).join('')}</ul>`

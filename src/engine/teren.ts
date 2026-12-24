@@ -24,7 +24,7 @@ import * as WT from '../law/wt.js';
 import { liczbaKlatek } from './pum.js';
 import { RODZAJE } from './rodzaje.js';
 import { Siatka } from './siatka.js';
-import { godzinySlonca, type PozycjaSlonca, przeszkoda } from './slonce.js';
+import { godzinySlonca, type PozycjaSlonca, przeszkoda, przeszkodyBryly } from './slonce.js';
 import type { BilansTerenu, Bryla, GrupaMiejsc, Otoczenie, Parkowanie, Zabudowa, Zagospodarowanie } from './typy.js';
 
 export interface DaneTerenu {
@@ -455,7 +455,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   };
 
   const przeszkody = [
-    ...d.bryly.map((b) => przeszkoda(R([b.rzut]), b.wysokosc)),
+    ...d.bryly.flatMap((b) => przeszkodyBryly({ ...b, rzut: R([b.rzut])[0] as Pierscien })),
     ...d.otoczenie.budynki.map((s) => przeszkoda(R(s.rzut), s.wysokosc)),
   ];
   const cs = Math.cos(-d.kat);

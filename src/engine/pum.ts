@@ -60,6 +60,7 @@ const PUSTE: Powierzchnie = {
   komunikacja: 0,
   pomocnicze: 0,
   przegrody: 0,
+  skosy: 0,
   uslugi: 0,
   pum: 0,
 };
@@ -72,28 +73,34 @@ export interface DaneBryly {
   dlugosc: number;
   kondygnacje: number;
   lokale?: number;
-  /** Ostatnia kondygnacja, gdy jest cofnięta: powierzchnia po obrysie i po odjęciu ścian [m²]. */
-  ostatnia?: { rzut: number; netto: number };
+  /**
+   * Ostatnia kondygnacja, gdy jest cofnięta albo w poddaszu: powierzchnia po obrysie, po odjęciu ścian i ta część
+   * podłogi pod skosami, która nie liczy się do użytkowej [m²].
+   */
+  ostatnia?: { rzut: number; netto: number; skosy?: number };
 }
 
 export function daneBryly(
   rzut: Obszar,
   glebokosc: number,
   kondygnacje: number,
-  opcje: { lokale?: number; cofnieta?: boolean } = {},
+  opcje: { lokale?: number; cofnieta?: boolean; poddasze?: number } = {},
 ): DaneBryly {
   const p = pole(rzut);
   const o = rzut.reduce((s, r) => s + obwod(r), 0);
   const gora = opcje.cofnieta ? poOdsunieciu(p, o, MODEL.cofniecie) : 0;
+  const netto = poOdsunieciu(p, o, MODEL.scianaZewnetrzna);
   return {
     rzut: p,
-    netto: poOdsunieciu(p, o, MODEL.scianaZewnetrzna),
+    netto,
     dlugosc: p / glebokosc,
     kondygnacje,
     lokale: opcje.lokale,
     ostatnia: gora
       ? { rzut: gora, netto: poOdsunieciu(gora, o - 8 * MODEL.cofniecie, MODEL.scianaZewnetrzna) }
-      : undefined,
+      : opcje.poddasze !== undefined
+        ? { rzut: p, netto: netto * opcje.poddasze, skosy: netto * (1 - opcje.poddasze) }
+        : undefined,
   };
 }
 
@@ -132,14 +139,16 @@ export const UZYTKOWE = {
 function uzytkowy(b: DaneBryly, m: (typeof UZYTKOWE)[keyof typeof UZYTKOWE]): Powierzchnie {
   const n = b.kondygnacje;
   const czesci = Math.max(1, b.dlugosc / m.coIle);
+  const skosy = (n > 1 && b.ostatnia?.skosy) || 0;
   const komunikacja = Math.min(b.netto * n * 0.5, czesci * (m.trzon * n + m.hol));
-  const netto = b.netto * n - komunikacja;
+  const netto = Math.max(0, b.netto * n - skosy - komunikacja);
   return {
     ...PUSTE,
     zabudowy: b.rzut,
     calkowita: b.rzut * n,
     scianyZewnetrzne: (b.rzut - b.netto) * n,
     komunikacja,
+    skosy,
     przegrody: netto * m.przegrody,
     uslugi: netto * (1 - m.przegrody),
   };
@@ -159,15 +168,17 @@ function blok(b: DaneBryly, o: OpcjePum): Powierzchnie {
   const parterNetto = Math.max(0, b.netto - klatki * (trzon + MODEL.wejscie) - pomocnicze);
   const pietraNetto =
     Math.max(0, b.netto - klatki * trzon) * Math.max(0, n - 2) + (n > 1 ? Math.max(0, gora.netto - klatki * trzon) : 0);
+  const skosy = (n > 1 && b.ostatnia?.skosy) || 0;
   const uslugi = o.parterUslugowy ? parterNetto * (1 - m.przegrody) : 0;
   const mieszkalneNetto = pietraNetto + (o.parterUslugowy ? 0 : parterNetto);
   const pum = mieszkalneNetto * (1 - m.przegrody);
   return {
     zabudowy: b.rzut,
     calkowita,
-    scianyZewnetrzne: (b.rzut - b.netto) * (n - 1) + (n > 1 ? gora.rzut - gora.netto : b.rzut - b.netto),
+    scianyZewnetrzne: (b.rzut - b.netto) * (n - 1) + (n > 1 ? gora.rzut - gora.netto - skosy : b.rzut - b.netto),
     komunikacja,
     pomocnicze,
+    skosy,
     przegrody: (mieszkalneNetto + (o.parterUslugowy ? parterNetto : 0)) * m.przegrody,
     uslugi,
     pum,
@@ -178,13 +189,15 @@ function domy(b: DaneBryly): Powierzchnie {
   const n = b.kondygnacje;
   const lokale = b.lokale ?? 1;
   const schody = n > 1 ? lokale * MODEL.schodyDomu * n : 0;
-  const netto = Math.max(0, b.netto * n - schody);
+  const skosy = (n > 1 && b.ostatnia?.skosy) || 0;
+  const netto = Math.max(0, b.netto * n - skosy - schody);
   return {
     zabudowy: b.rzut,
     calkowita: b.rzut * n,
     scianyZewnetrzne: (b.rzut - b.netto) * n,
     komunikacja: schody,
     pomocnicze: 0,
+    skosy,
     przegrody: netto * MODEL.przegrodyDomu,
     uslugi: 0,
     pum: netto * (1 - MODEL.przegrodyDomu),

@@ -34,6 +34,27 @@ export interface Ustalenia {
   minDzialka?: number;
   /** Teren z rysunku planu: granice, ulice i linie zabudowy. */
   strefa?: StrefaPlanu;
+  /** Dach nakazany w planie. „Dowolny” znaczy, że plan dopuszcza i płaski, i stromy; bez wartości rysujemy płaski. */
+  dach?: 'plaski' | 'stromy' | 'dowolny';
+  /** Dopuszczalny kąt nachylenia połaci dachu stromego [°]. */
+  katDachu?: [number, number];
+  /** Najwyższe położenie okapu dachu stromego nad terenem [m]. */
+  okap?: number;
+  /** Wysokość z dachem stromym, gdy plan podaje dla niego osobną, większą niż dla płaskiego [m]. */
+  wysokoscStromy?: number;
+  /** Ile kondygnacji może być pełnych, gdy ostatnia ma być w poddaszu. */
+  pelneKondygnacje?: number;
+  /** Na jednej działce budowlanej może stać tylko jeden dom. */
+  jedenDom?: boolean;
+  /** Najwęższy front nowej działki [m]. */
+  minFront?: number;
+  /** Najdłuższa elewacja frontowa budynku [m]. */
+  maksElewacja?: number;
+  /** Zakaz kondygnacji podziemnych: bez garażu pod budynkiem. */
+  bezPodziemia?: boolean;
+  minIntensywnosc?: number;
+  minWysokosc?: number;
+  minKondygnacje?: number;
 }
 
 export interface Zalozenia {
@@ -46,6 +67,8 @@ export interface Zalozenia {
   parterUslugowy: boolean;
   /** Najwięcej domów, ile ma stanąć na terenie; 1 = jeden dom, choćby działek było kilka. */
   ileDomow?: number;
+  /** Z ilu działek ewidencyjnych składa się teren; ważne, gdy plan dopuszcza jeden dom na działce. */
+  ileDzialek?: number;
   /** Czy dołączyć wariant „ile da się legalnie upchnąć” (domyślnie tak). */
   maksymalny?: boolean;
   /** Co z budynkami, które już stoją; bez wartości decyduje ich rodzaj. */
@@ -132,6 +155,17 @@ export interface Bryla {
   plac?: Pierscien;
   /** Dach obsadzony zielenią, liczony do powierzchni biologicznie czynnej. */
   zielonyDach?: boolean;
+  /** Dach stromy; `wysokosc` sięga wtedy kalenicy, a ściany kończą się na okapie. */
+  dach?: DachBryly;
+}
+
+export interface DachBryly {
+  /** Kąt nachylenia połaci [°] i wysokość okapu nad terenem [m]. */
+  kat: number;
+  okap: number;
+  kalenica: [Punkt, Punkt];
+  /** Ostatnia kondygnacja jest w poddaszu. */
+  poddasze: boolean;
 }
 
 export interface Powierzchnie {
@@ -144,6 +178,8 @@ export interface Powierzchnie {
   komunikacja: number;
   pomocnicze: number;
   przegrody: number;
+  /** Podłoga poddasza pod skosami, która nie liczy się do powierzchni użytkowej. */
+  skosy: number;
   uslugi: number;
   pum: number;
 }

@@ -1,8 +1,10 @@
 import type { Analiza } from '../analiza.js';
+import { polacie } from '../engine/dach.js';
 import { RODZAJE } from '../engine/rodzaje.js';
-import type { Chlonnosc, Otoczenie, Wariant, Zabudowa } from '../engine/typy.js';
+import type { Chlonnosc, DachBryly, Otoczenie, Wariant, Zabudowa } from '../engine/typy.js';
 import { type Obszar, type Pierscien, type Punkt, punktWewnetrzny } from '../geo/geometria.js';
 import { dokladnosc, zastrzezenie } from '../tools/podpis.js';
+import { opisBudynku, opisZastanych } from '../tools/zastane.js';
 
 /**
  * Scena dla widoku 3D: same współrzędne i liczby, bez logiki. Trafia do widżetu w `_meta`,
@@ -10,6 +12,14 @@ import { dokladnosc, zastrzezenie } from '../tools/podpis.js';
  */
 export type XY = [number, number];
 export type Linia = XY[];
+
+/** Dach stromy: okap, kąt, poddasze i ściany: dwie połacie, a po nich dwa szczyty, w metrach nad terenem. */
+export interface DachSceny {
+  o: number;
+  k: number;
+  p?: 1;
+  f: [number, number, number][][];
+}
 
 export interface ScenaWariantu {
   id: string;
@@ -33,9 +43,21 @@ export interface ScenaWariantu {
   kontrole: { nazwa: string; status: 's' | 'u' | 'n'; opis: string; podstawa: string }[];
   /**
    * Budynki: rzut, liczba kondygnacji, wysokość, poziom parteru, wysokość kondygnacji, cofnięta góra, zielony dach,
-   * plac przy dokach, numery ścian bez okien, miejsce na podpis wewnątrz rzutu.
+   * plac przy dokach, numery ścian bez okien, miejsce na podpis wewnątrz rzutu, dach stromy.
    */
-  bryly: { r: Linia; n: number; h: number; c: number; k: number; g?: Linia; z?: 1; p?: Linia; s?: number[]; o?: XY }[];
+  bryly: {
+    r: Linia;
+    n: number;
+    h: number;
+    c: number;
+    k: number;
+    g?: Linia;
+    z?: 1;
+    p?: Linia;
+    s?: number[];
+    o?: XY;
+    d?: DachSceny;
+  }[];
   stanowiska: Linia[];
   jezdnie: Linia[];
   chodniki: Linia[];
@@ -46,6 +68,8 @@ export interface ScenaWariantu {
   rampa?: Linia;
   drzewa: XY[];
   slonce: [number, number, number][];
+  /** To nie koncepcja, tylko stan dzisiejszy: budynki, które stoją teraz. */
+  dzis?: 1;
 }
 
 export interface Scena {
@@ -64,8 +88,8 @@ export interface Scena {
   obrys: Linia[];
   boki: { id: string; m: number; p: XY; n: XY; droga: boolean }[];
   obszar: Linia[];
-  /** Budynki dookoła; `w` oznacza budynek, który stoi na działce i zostaje. */
-  sasiedzi: { r: Linia; h: number; w?: 1 }[];
+  /** Budynki dookoła; `w` oznacza budynek, który stoi na działce i zostaje, `n` liczbę jego kondygnacji. */
+  sasiedzi: { r: Linia; h: number; w?: 1; n?: number }[];
   /** Linie zabudowy z rysunku planu. */
   linie?: Linia[];
   /** Obrys całej działki, gdy koncepcja obejmuje tylko jej część w jednym terenie planu. */
@@ -77,6 +101,8 @@ export interface Scena {
   warianty: ScenaWariantu[];
   /** Budynki stojące dziś w miejscu koncepcji: do rozbiórki albo, w przykładach, do porównania. */
   stoi?: { r: Linia; n: number; h: number }[];
+  /** Co stoi na działce i co z tego wynika, zdaniami. */
+  zastane?: string[];
   zastrzezenie: string;
   /** Zmierzona dokładność modelu, jednym zdaniem. */
   dokladnosc: string;
@@ -86,6 +112,16 @@ const z = (v: number) => Math.round(v * 100) / 100;
 const xy = (p: Punkt): XY => [z(p.x), z(p.y)];
 const pierscien = (r: Pierscien): Linia => r.map(xy);
 const obszar = (o: Obszar): Linia[] => o.map(pierscien);
+
+function dachSceny(rzut: Pierscien, d: DachBryly, szczyt: number): DachSceny {
+  const { polacie: dwie, szczyty } = polacie(rzut, d.okap, szczyt);
+  return {
+    o: z(d.okap),
+    k: Math.round(d.kat),
+    ...(d.poddasze ? { p: 1 as const } : {}),
+    f: [...dwie, ...szczyty].map((s) => s.map((q): [number, number, number] => [z(q.x), z(q.y), z(q.z)])),
+  };
+}
 
 function wariant(w: Wariant, rodzaj: Zabudowa): ScenaWariantu {
   const p = w.powierzchnie;
@@ -128,6 +164,7 @@ function wariant(w: Wariant, rodzaj: Zabudowa): ScenaWariantu {
       ...(b.zielonyDach ? { z: 1 as const } : {}),
       ...(b.plac ? { p: pierscien(b.plac) } : {}),
       ...(b.slepe ? { s: [...b.slepe] } : {}),
+      ...(b.dach ? { d: dachSceny(b.rzut, b.dach, b.wysokosc) } : {}),
       o: xy(punktWewnetrzny([b.rzut])),
     })),
     stanowiska: w.teren.parkingi.flatMap((g) => g.stanowiska.map(pierscien)),
@@ -145,6 +182,58 @@ function wariant(w: Wariant, rodzaj: Zabudowa): ScenaWariantu {
     drzewa: w.teren.drzewa.map(xy),
     slonce: (w.slonce?.punkty ?? []).map((q) => [z(q.x), z(q.y), z(q.godziny)]),
   };
+}
+
+/** To, co stoi dziś, jako ostatnia zakładka: do porównania z koncepcją i zamiast niej, gdy nic nowego się nie mieści. */
+function stanDzisiejszy(c: Chlonnosc): ScenaWariantu[] {
+  const s = c.istniejace;
+  if (!s || (s.zabudowa < 60 && c.warianty.length)) return [];
+  const A = c.dzialka.powierzchnia;
+  const najwyzszy = s.budynki.reduce((a, b) => (b.wysokosc > a.wysokosc ? b : a));
+  return [
+    {
+      id: 'DZIŚ',
+      nazwa: 'Stan dzisiejszy',
+      dzis: 1,
+      rodzaj: c.zabudowa,
+      skrot: 'Mieszkania dziś',
+      uzytkowa: Math.round(s.uzytkowa),
+      pum: Math.round(s.uzytkowa),
+      uslugi: 0,
+      mieszkania: 0,
+      kondygnacje: Math.max(0, ...s.budynki.map((b) => b.kondygnacje ?? 0)),
+      wysokosc: z(najwyzszy.wysokosc),
+      calkowita: Math.round(s.calkowita),
+      zabudowa: z((s.zabudowa / A) * 100),
+      zielen: 0,
+      intensywnosc: z(s.calkowita / A),
+      miejsca: { wymagane: 0, naziemne: 0, podziemne: 0, poziomy: 0 },
+      ogranicza: '',
+      chwyty: [],
+      kontrole: [],
+      // Budynki, które zostają, są już na scenie jak sąsiedzi, więc tu tylko te, które koncepcja usuwa.
+      bryly: s.budynki
+        .filter((b) => !b.zostaje)
+        .flatMap((b) =>
+          b.rzut.map((r) => {
+            const n = b.kondygnacje ?? 1;
+            return {
+              r: pierscien(r),
+              n,
+              h: z(b.wysokosc),
+              c: 0.3,
+              k: z((b.wysokosc - 0.6) / n),
+              o: xy(punktWewnetrzny([r])),
+            };
+          }),
+        ),
+      stanowiska: [],
+      jezdnie: [],
+      chodniki: [],
+      drzewa: [],
+      slonce: [],
+    },
+  ];
 }
 
 /** Skąd jest wynik i co stoi dookoła; reszta sceny pochodzi z samych obliczeń. */
@@ -195,7 +284,7 @@ export function scenaWyniku(c: Chlonnosc, o: OpisSceny, podpis = zastrzezenie())
       ...(o.otoczenie?.budynki ?? []).flatMap((b) => b.rzut.map((r) => ({ r: pierscien(r), h: z(b.wysokosc) }))),
       ...zastane
         .filter((b) => b.zostaje)
-        .flatMap((b) => b.rzut.map((r) => ({ r: pierscien(r), h: z(b.wysokosc), w: 1 as const }))),
+        .flatMap((b) => b.rzut.map((r) => ({ r: pierscien(r), h: z(b.wysokosc), w: 1 as const, n: b.kondygnacje }))),
     ],
     ...(znikaja.length
       ? {
@@ -210,7 +299,8 @@ export function scenaWyniku(c: Chlonnosc, o: OpisSceny, podpis = zastrzezenie())
     parametry: c.parametry.map((p) => ({ nazwa: p.nazwa, tekst: p.tekst, zrodlo: p.pochodzenie })),
     dzwignie: c.dzwignie,
     uwagi: c.uwagi,
-    warianty: c.warianty.map((w) => wariant(w, c.zabudowa)),
+    warianty: [...c.warianty.map((w) => wariant(w, c.zabudowa)), ...stanDzisiejszy(c)],
+    ...(zastane.length ? { zastane: [...zastane.slice(0, 4).map(opisBudynku), ...opisZastanych(c)] } : {}),
     zastrzezenie: podpis,
     dokladnosc: dokladnosc(c.zabudowa),
   };

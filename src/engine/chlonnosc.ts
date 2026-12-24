@@ -34,6 +34,7 @@ import {
   wysokoscBudynku,
   zielenNaDachu,
 } from './bilans.js';
+import { kalenica, najwyzejZDachem, przekroj, type WymogiDachu, zakresKata } from './dach.js';
 import { drugiScenariusz, ocenIstniejace, type StanIstniejacy, trakt } from './istniejace.js';
 import { DOMYSLNA_LINIA_ZABUDOWY, obszarZabudowy, odsuniecie, WASKA_ODLEGLOSC, type WarunkiObszaru } from './obszar.js';
 import { cofnij } from './pietra.js';
@@ -192,6 +193,21 @@ export function ocenProjekt(zapytanie: ZapytanieChlonnosci, budynki: Pierscien[]
   };
 }
 
+/** Szerokość budynku, od której zaczynamy szukać liczby kondygnacji pod dachem stromym [m]. */
+const ROZPIETOSC = (z: Zabudowa) => (RODZAJE[z].ciagly ? 11 : 8);
+
+/** Wymagania planu dla dachu stromego; hala i sklep są na niego za szerokie. */
+function wymogiDachu(z: Zapytanie): WymogiDachu | undefined {
+  const u = z.ustalenia;
+  if (u.dach !== 'stromy' || z.zabudowa === 'magazynowa' || z.zabudowa === 'handlowa') return undefined;
+  return {
+    kat: zakresKata(u.katDachu),
+    okap: u.okap ?? Infinity,
+    kalenica: u.wysokosc ?? Infinity,
+    pelne: u.pelneKondygnacje ?? Infinity,
+  };
+}
+
 /** Rozstrzyga, skąd bierze się każda liczba: z planu, z przepisu czy z założenia. */
 function rozstrzygnij(z: Zapytanie) {
   const u = z.ustalenia;
@@ -233,17 +249,29 @@ function rozstrzygnij(z: Zapytanie) {
         : dodaj('Powierzchnia biologicznie czynna', rodzaj.zielen, `min. ${proc(rodzaj.zielen)}`, 'założenie');
 
   const wysokosci = { wysokoscKondygnacji: h, maks: false };
+  const dach = wymogiDachu(z);
+  const { cokol } = naddatek(false);
   let kondygnacje: number;
   let wysokosc: number;
   if (u.wysokosc !== undefined || u.kondygnacje !== undefined) {
-    const zWysokosci = u.wysokosc !== undefined ? kondygnacjeZWysokosci(u.wysokosc, wysokosci) : Infinity;
-    kondygnacje = Math.min(zWysokosci, u.kondygnacje ?? Infinity, rodzaj.maksKondygnacji);
-    wysokosc = u.wysokosc ?? wysokoscBudynku(kondygnacje, wysokosci);
+    // Kondygnacja dopuszczona tylko w poddaszu nie powstanie pod dachem płaskim.
+    const pelne = dach ? Infinity : (u.pelneKondygnacje ?? Infinity);
+    const zPlanu = Math.min(u.kondygnacje ?? Infinity, pelne, rodzaj.maksKondygnacji);
+    kondygnacje = dach
+      ? najwyzejZDachem(zPlanu, ROZPIETOSC(z.zabudowa), dach, h, cokol)
+      : Math.min(u.wysokosc !== undefined ? kondygnacjeZWysokosci(u.wysokosc, wysokosci) : Infinity, zPlanu);
+    wysokosc = dach ? dach.kalenica : (u.wysokosc ?? wysokoscBudynku(kondygnacje, wysokosci));
     if (u.wysokosc !== undefined) dodaj('Wysokość zabudowy', u.wysokosc, `maks. ${pl(u.wysokosc, 1)} m`, 'plan');
-    if (u.kondygnacje !== undefined) dodaj('Kondygnacje', u.kondygnacje, `maks. ${u.kondygnacje}`, 'plan');
+    if (u.kondygnacje !== undefined)
+      dodaj(
+        'Kondygnacje',
+        u.kondygnacje,
+        `maks. ${u.kondygnacje}${u.pelneKondygnacje !== undefined && u.pelneKondygnacje < u.kondygnacje ? ', ostatnia w poddaszu' : ''}`,
+        'plan',
+      );
   } else {
     kondygnacje = rodzaj.kondygnacje;
-    wysokosc = wysokoscBudynku(kondygnacje, wysokosci);
+    wysokosc = dach ? Infinity : wysokoscBudynku(kondygnacje, wysokosci);
     dodaj('Kondygnacje', kondygnacje, `${kondygnacje}`, 'założenie');
     uwagi.push(
       kondygnacje === 1
@@ -251,6 +279,17 @@ function rozstrzygnij(z: Zapytanie) {
         : `Nie podano wysokości. Przyjęto ${kondygnacje} kondygnacje.`,
     );
   }
+  if (dach) {
+    const [a, b] = dach.kat;
+    const okap = dach.okap < Infinity ? `, okap do ${pl(dach.okap, 1)} m` : '';
+    dodaj('Dach', b, `stromy, ${a === b ? pl(a) : `${pl(a)}–${pl(b)}`}°${okap}`, 'plan');
+    if (!u.katDachu)
+      uwagi.push(`Plan nakazuje dach stromy, ale nie podano kąta. Przyjęto ${pl(a)}–${pl(b)}°; sprawdź go w uchwale.`);
+  } else if (u.dach) dodaj('Dach', 0, u.dach === 'plaski' ? 'płaski' : 'płaski (plan dopuszcza też stromy)', 'plan');
+  if (u.dach === 'stromy' && !dach)
+    uwagi.push(
+      'Plan nakazuje dach stromy, a tak szeroki budynek narysowano z płaskim. Kształt dachu ustal z architektem.',
+    );
 
   let miejscNaMieszkanie = 0;
   let miejscNa100m2 = 0;
@@ -322,6 +361,7 @@ function rozstrzygnij(z: Zapytanie) {
     parterUslugowy: !!z.zalozenia?.parterUslugowy,
     maks: false,
     minDlugosc: wielorodzinna && u.wGranicy?.length ? MIN_PLOMBA : MIN_DLUGOSC[z.zabudowa],
+    ...(dach ? { dach } : {}),
   };
   return { limity, program, parametry, uwagi };
 }
@@ -383,8 +423,12 @@ const warunkiObszaru = (z: Zapytanie, n: number, maks = false): WarunkiObszaru =
 /** Najwęższy dom na wąskiej działce [m]: pokój i schody obok siebie. Założenie. */
 const MIN_FRONT = 4.5;
 
-function rzutyDomow(z: ZapytanieChlonnosci, n: number): [number, number][] {
+function rzutyDomow(z: Zapytanie, kondygnacje: number): [number, number][] {
   const cel = z.zalozenia?.srednieMieszkanie;
+  // Pod skosami jest mniej miejsca, więc dom o tej samej powierzchni użytkowej potrzebuje większego rzutu.
+  const dach = wymogiDachu(z);
+  const p = dach && przekroj(kondygnacje, 9, dach, z.zalozenia?.wysokoscKondygnacji ?? 3, naddatek(false).cokol);
+  const n = p?.poddasze ? kondygnacje - 1 + p.udzial : kondygnacje;
   if (z.zabudowa !== 'szeregowa' && waskaOs(z) !== undefined) {
     // Dom na całą dostępną szerokość, wydłużony w głąb działki.
     const szer = Math.floor((ksztalt(z.dzialka.obrys).szerokosc - 2 * WASKA_ODLEGLOSC) * 10) / 10;
@@ -398,7 +442,12 @@ function rzutyDomow(z: ZapytanieChlonnosci, n: number): [number, number][] {
   if (z.zabudowa === 'jednorodzinna') {
     // Gdy typowy dom się nie mieści, zostaje mniejszy; o wielkości podanej wprost nie dyskutujemy.
     const m2 = cel ?? typowyDom(z);
-    return (cel ? [m2] : [m2, 0.8 * m2]).map((v) => rzutDomu(v, n));
+    return (cel ? [m2] : [m2, 0.8 * m2])
+      .map((v) => rzutDomu(v, n))
+      .map(([dl, g]): [number, number] => {
+        const front = Math.min(dl, z.ustalenia.maksElewacja ?? Infinity);
+        return [front, front < dl ? Math.min(13, Math.round(((dl * g) / front) * 10) / 10) : g];
+      });
   }
   return RZUTY_DOMOW[z.zabudowa] ?? [];
 }
@@ -412,6 +461,17 @@ function zAleja(o: Obszar, kat: number, strona: number): Obszar {
     strona > 0 ? prostokat(b.minX, b.minY, b.maxX - ALEJA, b.maxY) : prostokat(b.minX + ALEJA, b.minY, b.maxX, b.maxY);
   return obrocObszar(przeciecie(q, [pas]), kat);
 }
+
+/**
+ * Wysokość, od której zależy odstęp między budynkami (§ 12). Przy dachu stromym do 45° liczy się okap: kalenica jest
+ * wyżej najwyżej o tyle, o ile dalej stoi.
+ */
+const wysokoscCienia = (n: number, p: Program): number => {
+  if (!p.dach) return wysokoscBudynku(n, p);
+  const { cokol } = naddatek(p.maks);
+  const sciany = n > p.dach.pelne ? p.dach.pelne * p.wysokoscKondygnacji + 1.4 : n * p.wysokoscKondygnacji + 0.25;
+  return Math.min(p.dach.okap, cokol + sciany);
+};
 
 /** Wszystkie sensowne układy dla danej liczby kondygnacji, zanim zadziałają limity planu. */
 function generujUklady(z: Zapytanie, n: number, wysokosc: number, maks = false): Uklad[] {
@@ -463,7 +523,8 @@ function generujUklady(z: Zapytanie, n: number, wysokosc: number, maks = false):
   const waskie = wasko ? rodzaj.waskie : [];
   const uzytkowe = (): Typ[] =>
     [...waskie, ...rodzaj.trakty].flatMap((glebokosc): Typ[] => {
-      const t = { glebokosc, szczyt: 15, min: rodzaj.minDlugosc, max: rodzaj.maksDlugosc, modul: undefined };
+      const max = Math.min(rodzaj.maksDlugosc, Math.max(rodzaj.minDlugosc, u.maksElewacja ?? Infinity));
+      const t = { glebokosc, szczyt: 15, min: rodzaj.minDlugosc, max, modul: undefined };
       if (!rodzaj.plac) return [{ ...t, odstep: Math.max(minOdstep, 12) }];
       // Ciągniki siodłowe potrzebują ok. 35 m placu; małej hali do 24 m wystarcza 20 m dla mniejszych aut.
       const plac = glebokosc <= 24 ? 20 : rodzaj.plac;
@@ -473,14 +534,25 @@ function generujUklady(z: Zapytanie, n: number, wysokosc: number, maks = false):
         plac: { strona, glebokosc: plac, obszar: naPlac },
       }));
     });
+  /** Najdłuższa elewacja z planu; budynek krótszy niż 9 m nie byłby już blokiem. */
+  const maksDlugosc = Math.min(66, Math.max(9, u.maksElewacja ?? 66));
+  /** Każdy dom po podziale dostaje działkę z frontem nie węższym, niż każe plan. */
+  const frontDomu = (dl: number) => Math.max(8, (u.minFront ?? 0) * (z.zabudowa === 'blizniacza' ? 2 : 1) - dl);
   const typy: Typ[] = czyUzytkowa(z.zabudowa)
     ? uzytkowe()
     : wielorodzinny
       ? [
           ...[...waskie, ...(maks ? [13.5, 15, 16.5, 18] : rodzaj.trakty)].flatMap((glebokosc) =>
-            odstepy.map((odstep) => ({ glebokosc, odstep, szczyt: 8, min: minimum, max: 66, modul: undefined })),
+            odstepy.map((odstep) => ({
+              glebokosc,
+              odstep,
+              szczyt: 8,
+              min: Math.min(minimum, maksDlugosc),
+              max: maksDlugosc,
+              modul: undefined,
+            })),
           ),
-          ...(n >= 5
+          ...(n >= 5 && maksDlugosc >= 26
             ? odstepy.slice(0, 2).map((odstep) => ({
                 glebokosc: maks ? 22 : 20,
                 odstep,
@@ -494,7 +566,7 @@ function generujUklady(z: Zapytanie, n: number, wysokosc: number, maks = false):
       : rzutyDomow(z, n).map(([dl, glebokosc]) => ({
           glebokosc,
           odstep: z.zabudowa === 'szeregowa' ? 19 : 17,
-          szczyt: 8,
+          szczyt: z.zabudowa === 'szeregowa' ? 8 : frontDomu(dl),
           min: z.zabudowa === 'szeregowa' ? MIN_DLUGOSC.szeregowa : dl,
           max: dl,
           modul: z.zabudowa === 'szeregowa' ? SEGMENT : dl,
@@ -544,7 +616,8 @@ function generujUklady(z: Zapytanie, n: number, wysokosc: number, maks = false):
             : [0, 0.34, 0.67, 1].map((u) => rowne[Math.round(u * (rowne.length - 1))]).filter((k) => k !== undefined);
           for (const k of new Set(wybrane)) dodaj(k.s, ostrozny, aleja !== 0);
         }
-      if (wielorodzinny && t.glebokosc < 20 && t.odstep === minOdstep)
+      // Nad budynkiem narożnym połacie przecinają się w kosze i naroża, których tu nie liczymy.
+      if (wielorodzinny && u.dach !== 'stromy' && t.glebokosc < 20 && t.odstep === minOdstep)
         wynik.push(...ukladyObrzezne(obszar, t.glebokosc, t.odstep).map((skrzydla) => ({ skrzydla, ostrozny })));
     }
   }
@@ -575,7 +648,7 @@ function ukladyPlombowe(z: Zapytanie, warunki: WarunkiObszaru): Uklad[] {
             odstep: 1000,
             odstepSzczytow: 1000,
             minDlugosc: MIN_PLOMBA,
-            maxDlugosc: 66,
+            maxDlugosc: Math.max(MIN_PLOMBA, z.ustalenia.maksElewacja ?? 66),
             przesuniecie: Math.max(0.01, przesuniecie),
             kotwica,
           });
@@ -604,6 +677,8 @@ interface Kandydat {
   parkowanie: Parkowanie;
   /** Powierzchnia działki pod blok; 0 dla domów, których nie oceniamy pod względem typowości. */
   dzialka: number;
+  /** Czy to domy, a nie blok ani budynek użytkowy. */
+  dom?: boolean;
 }
 
 /** Które liczby kondygnacji sprawdzać: najwyższe oraz progi, przy których zmieniają się przepisy. */
@@ -624,6 +699,7 @@ function kandydaci(uklady: Uklady, l: Limity, pr: Program, parkowanie: Parkowani
           ...w,
           parkowanie,
           dzialka: pr.zabudowa === 'wielorodzinna' ? l.powierzchniaDzialki : 0,
+          dom: czyDomy(pr.zabudowa),
         });
     }
   }
@@ -641,6 +717,8 @@ function typowosc(rzuty: number[], dzialka: number): number {
   // Te same metry na mniejszym rzucie to tańsze fundamenty i dach oraz więcej zieleni.
   return (1 - Math.min(0.3, 0.012 * zaDuzo)) * (1 - Math.min(0.3, 0.05 * zaDuze)) * (1 - 0.3 * (razem / dzialka));
 }
+/** Typowy dom ma dwie kondygnacje, często z poddaszem; parterowy albo trzypiętrowy bierzemy, gdy daje wyraźnie więcej. */
+const typowoscDomu = (kondygnacje: number) => (kondygnacje === 2 ? 1 : 0.85);
 const wartoscSzybka = (k: Kandydat) =>
   uzytkowa(k.stan.powierzchnie) *
   (k.dzialka
@@ -648,7 +726,9 @@ const wartoscSzybka = (k: Kandydat) =>
         k.stan.rzuty.map((r) => pole(r)),
         k.dzialka,
       )
-    : 1);
+    : k.dom
+      ? typowoscDomu(k.stan.kondygnacje)
+      : 1);
 
 interface Kontekst {
   z: Zapytanie;
@@ -669,11 +749,15 @@ function brylyStanu(stan: Stan, pr: Program, z: ZapytanieChlonnosci): Bryla[] {
   const h = wysokoscBudynku(stan.kondygnacje, pr);
   const glebokosc = stan.skrzydla[0]?.glebokosc ?? 12;
   const { cokol } = naddatek(pr.maks);
-  const zGora = pr.zabudowa === 'wielorodzinna' && !pr.maks && stan.kondygnacje >= MODEL.cofnietaOd;
+  const zGora = pr.zabudowa === 'wielorodzinna' && !pr.maks && !pr.dach && stan.kondygnacje >= MODEL.cofnietaOd;
+  const p = stan.przekroj;
   const bryly: Bryla[] = stan.rzuty.map((r) => ({
     rzut: r[0] as Pierscien,
     kondygnacje: stan.kondygnacje,
-    wysokosc: h,
+    wysokosc: p && r[0]?.length === 4 ? p.kalenica : h,
+    ...(p && r[0]?.length === 4
+      ? { dach: { kat: p.kat, okap: p.okap, poddasze: p.poddasze, kalenica: kalenica(r[0]) } }
+      : {}),
     glebokosc,
     lokale: liczbaDomow(pr.zabudowa, pole(r) / glebokosc),
     cokol,
@@ -804,7 +888,7 @@ function dopracuj(k: Kandydat, x: Kontekst, nazwa: string, dokladnie = false, be
 
   const slonce = zbadajSlonce(bryly, z.otoczenie.budynki, x.slonce, !!z.ustalenia.srodmiejska);
   const p = stan.powierzchnie;
-  const stoi = l.stoi ?? { zabudowa: 0, calkowita: 0 };
+  const stoi = l.stoi ?? { zabudowa: 0, calkowita: 0, domy: 0 };
   const intensywnosc = (p.calkowita + stoi.calkowita) / A;
   const udzialZabudowy = (p.zabudowy + stoi.zabudowa) / A;
   const podziemne = RODZAJE[pr.zabudowa].garaz && k.parkowanie === 'podziemne' ? stan.miejsca : 0;
@@ -838,7 +922,9 @@ function dopracuj(k: Kandydat, x: Kontekst, nazwa: string, dokladnie = false, be
           bryly.map((b) => pole([b.rzut])),
           A,
         )
-      : 1) *
+      : ciagly
+        ? 1
+        : typowoscDomu(stan.kondygnacje)) *
     (mieszkalny ? 0.75 + 0.25 * Math.min(1, slonce.udzial / 0.7) : 1) *
     0.93 ** teren.braki.length *
     // Niezgodność z przepisem przekreśla wariant, chyba że zgodny byłby o połowę mniejszy.
@@ -939,7 +1025,47 @@ function kontrole(w: Wariant, x: Kontekst, braki: string[], s: ReturnType<typeof
     `${proc(w.zielen)} przy wymaganych ${proc(l.zielen)}`,
     z.ustalenia.zielen !== undefined ? 'plan' : WT.PODSTAWY.zielen,
   );
-  dodaj('Wysokość', h <= l.wysokosc + 0.01, `${pl(h, 1)} m, ${n} kond.`, 'plan');
+  const u = z.ustalenia;
+  const min = {
+    wysokosc: u.minWysokosc ?? 0,
+    kondygnacje: u.minKondygnacje ?? 0,
+    intensywnosc: u.minIntensywnosc ?? 0,
+  };
+  const zaNisko = h < min.wysokosc - 0.01 || n < min.kondygnacje;
+  dodaj(
+    'Wysokość',
+    zaNisko ? false : h <= l.wysokosc + 0.01,
+    `${pl(h, 1)} m, ${n} kond.${zaNisko ? `; plan wymaga co najmniej ${[min.wysokosc > 0 && `${pl(min.wysokosc, 1)} m`, min.kondygnacje > 0 && `${min.kondygnacje} kond.`].filter(Boolean).join(' i ')}` : ''}`,
+    'plan',
+  );
+  if (min.intensywnosc && w.intensywnosc < min.intensywnosc - 0.005)
+    dodaj(
+      'Najmniejsza intensywność',
+      false,
+      `${pl(w.intensywnosc, 2)}, a plan wymaga co najmniej ${pl(min.intensywnosc, 2)}`,
+      'plan',
+    );
+  const dach = w.bryly[0]?.dach;
+  const wymogi = x.program.dach;
+  if (dach && wymogi)
+    dodaj(
+      'Dach',
+      dach.okap <= wymogi.okap + 0.01 && dach.kat >= wymogi.kat[0] - 0.01 && dach.kat <= wymogi.kat[1] + 0.01,
+      `dwuspadowy ${pl(dach.kat)}°, okap ${pl(dach.okap, 1)} m${wymogi.okap < Infinity ? ` z ${pl(wymogi.okap, 1)} m` : ''}, kalenica ${pl(h, 1)} m${dach.poddasze ? ', ostatnia kondygnacja w poddaszu' : ''}`,
+      'plan',
+    );
+  if (u.maksElewacja) {
+    const front = Math.max(...w.bryly.map((b) => pole([b.rzut]) / b.glebokosc));
+    if (front > u.maksElewacja + 0.05)
+      dodaj('Szerokość elewacji', false, `${pl(front, 1)} m z ${pl(u.maksElewacja, 1)} m`, 'plan');
+  }
+  if (z.zabudowa === 'szeregowa' && (u.minFront ?? 0) > SEGMENT)
+    dodaj(
+      'Front działki',
+      'uwaga',
+      `segment ma ${pl(SEGMENT, 1)} m, a plan wymaga frontu od ${pl(u.minFront ?? 0, 1)} m; domów w szeregu będzie mniej`,
+      'plan',
+    );
 
   const obrysy: Obszar = w.bryly.map((b) => b.rzut);
   /** Ściany sąsiadów, do których przylega któryś budynek. */
@@ -1199,14 +1325,34 @@ export function policzChlonnosc(zapytanie: ZapytanieChlonnosci): Chlonnosc {
   return { ...wynik, istniejace: stan, przedLinia: z.przedLinia };
 }
 
+/** Gdy plan dopuszcza oba dachy, dla domu liczymy oba: stromy często daje dodatkowe poddasze. */
+function obaDachy(z: Zapytanie): ReturnType<typeof policz> {
+  const u = z.ustalenia;
+  if (u.dach !== 'dowolny' || !czyDomy(z.zabudowa)) return policz(z);
+  const plaski = policz(z);
+  const stromy = policz({ ...z, ustalenia: { ...u, dach: 'stromy', wysokosc: u.wysokoscStromy ?? u.wysokosc } });
+  const najlepszy = (c: Chlonnosc) => Math.max(0, ...c.warianty.map((v) => uzytkowa(v.powierzchnie)));
+  const [a, b] = [najlepszy(plaski), najlepszy(stromy)];
+  // Kiedy plan wymienia dachy strome z kątem, a powierzchnia wychodzi ta sama, pokazujemy obie możliwości.
+  if (!b || (a && b < a * (u.katDachu ? 0.98 : 1.02))) return plaski;
+  const nazwij = (c: Chlonnosc, dach: string) => c.warianty.map((v) => ({ ...v, nazwa: `${v.nazwa}, dach ${dach}` }));
+  return {
+    ...stromy,
+    warianty: [...nazwij(stromy, 'stromy'), ...nazwij(plaski, 'płaski')]
+      .sort((p, q) => uzytkowa(q.powierzchnie) - uzytkowa(p.powierzchnie))
+      .slice(0, 4)
+      .map((v, i) => ({ ...v, id: `W${i + 1}` })),
+  };
+}
+
 function dobierz(z: Zapytanie): Chlonnosc {
-  const { powody, ...w } = policz(z);
+  const { powody, ...w } = obaDachy(z);
   // Sam wariant maksymalny nie wystarcza: to skrajność, a pytanie brzmi, co da się tu zbudować normalnie.
   const zwykle = (c: Chlonnosc) => c.warianty.some((v) => v.id !== 'MAKS');
   if (zwykle(w)) return w;
   if (z.ustalenia.liniaZabudowy === undefined) {
     // 5 m od drogi to nasze założenie, a nie przepis. Zanim powiemy „nic się nie mieści”, próbujemy bliżej.
-    const { powody: _, ...blizej } = policz({
+    const { powody: _, ...blizej } = obaDachy({
       ...z,
       ustalenia: { ...z.ustalenia, liniaZabudowy: BLIZEJ_DROGI },
     });
@@ -1297,6 +1443,12 @@ function coSieZmiesci(z: Zapytanie): string[] {
   ];
 }
 
+const PO_PODZIALE = 'Po podziale działki';
+/** Najmniejsza działka na dom, gdy plan każe dzielić, ale nie podaje wielkości: dolna granica z typowych planów [m²]. */
+const NOWA_DZIALKA: Partial<Record<Zabudowa, number>> = { jednorodzinna: 600, blizniacza: 350, szeregowa: 200 };
+const dzialek = (n: number) =>
+  n === 1 ? 'działkę' : n % 10 > 1 && n % 10 < 5 && (n < 10 || n > 20) ? 'działki' : 'działek';
+
 /** Wynik i to, czego zabrakło układom, które odpadły dopiero na rysunku. */
 function policz(z: Zapytanie): Chlonnosc & { powody: Set<string> } {
   const { limity, program, parametry, uwagi } = rozstrzygnij(z);
@@ -1309,12 +1461,15 @@ function policz(z: Zapytanie): Chlonnosc & { powody: Set<string> } {
     slonce: sloncePodczasRownonocy(z.szerokosc, zbieznosc),
     sloncePlacu: sloncePodczasRownonocy(z.szerokosc, zbieznosc, 4, 15),
   };
-  const uloz = (n: number) => generujUklady(z, n, wysokoscBudynku(n, program));
+  const uloz = (n: number) => generujUklady(z, n, wysokoscCienia(n, program));
   const uklady: Uklady = new Map(doSprawdzenia(limity.kondygnacje).map((n) => [n, uloz(n)]));
 
-  const wybor = z.zalozenia?.parkowanie ?? 'auto';
-  const strategie: { p: Parkowanie; n: number; nazwa: string }[] = [];
+  const u = z.ustalenia;
+  const wybor = u.bezPodziemia ? 'naziemne' : (z.zalozenia?.parkowanie ?? 'auto');
+  const strategie: { p: Parkowanie; n: number; nazwa: string; limity?: Limity }[] = [];
   const rodzaj = RODZAJE[z.zabudowa];
+  if (u.bezPodziemia && rodzaj.garaz)
+    uwagi.push('Plan zakazuje kondygnacji podziemnych, więc wszystkie miejsca postojowe są na terenie.');
   if (rodzaj.garaz) {
     if (wybor !== 'naziemne') strategie.push({ p: 'podziemne', n: limity.kondygnacje, nazwa: 'Garaż podziemny' });
     if (wybor !== 'podziemne') strategie.push({ p: 'naziemne', n: limity.kondygnacje, nazwa: 'Parking na terenie' });
@@ -1329,14 +1484,32 @@ function policz(z: Zapytanie): Chlonnosc & { powody: Set<string> } {
     strategie.push({ p: 'naziemne', n: limity.kondygnacje, nazwa });
   } else {
     const jeden = z.zalozenia?.ileDomow === 1;
-    strategie.push({ p: 'naziemne', n: limity.kondygnacje, nazwa: jeden ? 'Jeden dom' : 'Układ domów' });
+    const ileDzialek = z.zalozenia?.ileDzialek ?? 1;
+    const dom = { p: 'naziemne' as const, n: limity.kondygnacje };
+    // „Na działce jeden budynek mieszkalny”: bez podziału stanie jeden dom, a więcej dopiero na nowych działkach.
+    if (u.jedenDom && !jeden) {
+      const wolnych = ileDzialek - (z.stan?.zostaje.domy ?? 0);
+      if (z.zabudowa === 'jednorodzinna' && wolnych > 0)
+        strategie.push({
+          ...dom,
+          nazwa: ileDzialek > 1 ? `Po jednym domu na ${ileDzialek} działkach` : 'Bez podziału działki',
+          limity: { ...limity, minDzialka: 0, maksDomow: Math.min(limity.maksDomow, wolnych) },
+        });
+      const minDzialka = u.minDzialka ?? NOWA_DZIALKA[z.zabudowa] ?? 0;
+      strategie.push({ ...dom, nazwa: PO_PODZIALE, limity: { ...limity, minDzialka } });
+      uwagi.push(
+        `Plan dopuszcza jeden dom na działce, więc więcej domów wymaga podziału: nowa działka od ${pl(minDzialka)} m²${u.minDzialka ? '' : ' (założenie, bo nie znam wielkości z planu)'}${u.minFront ? `, front od ${pl(u.minFront, 1)} m` : ''}. Zgodność podziału z planem potwierdza gmina.`,
+      );
+    } else strategie.push({ ...dom, nazwa: jeden ? 'Jeden dom' : 'Układ domów' });
   }
 
   const warianty: Dopracowany[] = [];
   const powody = new Set<string>();
   let glowny: Kandydat | null = null;
   for (const s of strategie) {
-    const lista = kandydaci(uklady, limity, program, s.p, s.n);
+    const l = s.limity ?? limity;
+    const y: Kontekst = s.limity ? { ...x, limity: l } : x;
+    const lista = kandydaci(uklady, l, program, s.p, s.n);
     const pierwszy = lista[0];
     if (!pierwszy) continue;
     if (!glowny || uzytkowa(pierwszy.stan.powierzchnie) > uzytkowa(glowny.stan.powierzchnie)) glowny = pierwszy;
@@ -1344,7 +1517,7 @@ function policz(z: Zapytanie): Chlonnosc & { powody: Set<string> } {
     let najKandydat: Kandydat | null = null;
     const pelne = new Set<string>();
     // Na wielu hektarach każdy rysunek trwa dłużej, a układy różnią się coraz mniej.
-    const ile = limity.powierzchniaDzialki > 20_000 ? 5 : wielorodzinna ? 9 : 16;
+    const ile = l.powierzchniaDzialki > 20_000 ? 5 : wielorodzinna ? 9 : 16;
     // Układy z drogą wewnętrzną mają mniej domów, więc bez osobnego miejsca przegrałyby z tymi, które zastawiają dojazd.
     const kolejka = lista.some((k) => k.aleja)
       ? [false, true]
@@ -1360,7 +1533,7 @@ function policz(z: Zapytanie): Chlonnosc & { powody: Set<string> } {
       // Rysunek terenu i słońce mogą wynik tylko obniżyć, więc słabszych kandydatów nie trzeba już liczyć.
       if (naj && wartoscSzybka(k) <= naj.ocena) continue;
       if (pelne.has(rodzajUkladu(k))) continue;
-      const w = dopracuj(k, x, s.nazwa);
+      const w = dopracuj(k, y, s.nazwa);
       if (w.bezStrat) pelne.add(rodzajUkladu(k));
       // Wariant, który nie mieści parkingu albo zieleni, nie jest wariantem. Zostaje informacja, że się nie da.
       const brak = niemozliwy(w);
@@ -1371,10 +1544,11 @@ function policz(z: Zapytanie): Chlonnosc & { powody: Set<string> } {
       if (!naj || w.ocena > naj.ocena) [naj, najKandydat] = [w, k];
     }
     if (naj && najKandydat && !naj.bezStrat) {
-      const dokladny = dopracuj(najKandydat, x, s.nazwa, true);
+      const dokladny = dopracuj(najKandydat, y, s.nazwa, true);
       if (!niemozliwy(dokladny) && dokladny.ocena > naj.ocena) naj = dokladny;
     }
     if (!naj) uwagi.push(`Wariant „${s.nazwa}” nie mieści się na działce przy tych wskaźnikach.`);
+    if (naj?.nazwa === PO_PODZIALE) naj.nazwa = `Po podziale na ${naj.mieszkania} ${dzialek(naj.mieszkania)}`;
     const nowyWariant = naj;
     if (
       nowyWariant &&
@@ -1427,7 +1601,7 @@ function wariantMaksymalny(x: Kontekst, wybor: Zalozenia['parkowanie'], zwykly?:
   const uklady: Uklady = new Map(
     [...new Set([kondygnacje, kondygnacje - 1, 4])]
       .filter((n) => n >= 1 && n <= kondygnacje)
-      .map((n) => [n, generujUklady(z, n, wysokoscBudynku(n, { ...wysokosci }), true)]),
+      .map((n) => [n, generujUklady(z, n, wysokoscCienia(n, { ...x.program, ...wysokosci }), true)]),
   );
   const srednie = z.zalozenia?.srednieMieszkanie
     ? [z.zalozenia.srednieMieszkanie]

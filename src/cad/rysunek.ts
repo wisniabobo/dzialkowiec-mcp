@@ -15,6 +15,8 @@ export interface Warstwa {
 }
 export type ElementCad =
   | { t: 'linia'; w: string; p: Linia; zamknieta: boolean; z?: number; h?: number; kreska?: boolean }
+  /** Płaszczyzna w przestrzeni, np. połać dachu: rzut wierzchołków i ich wysokości. */
+  | { t: 'sciana'; w: string; p: Linia; z: number[] }
   | { t: 'kolo'; w: string; p: XY; r: number }
   | { t: 'tekst'; w: string; p: XY; s: string; h: number; kat?: number };
 export interface RysunekCad {
@@ -28,6 +30,7 @@ export const WARSTWY: Warstwa[] = [
   { nazwa: 'DZIALKA', kolor: 7, opis: 'działka' },
   { nazwa: 'GRANICA_ZABUDOWY', kolor: 1, opis: 'granica zabudowy' },
   { nazwa: 'BUDYNKI', kolor: 5, opis: 'budynki' },
+  { nazwa: 'DACH', kolor: 30, opis: 'dach' },
   { nazwa: 'KONDYGNACJE', kolor: 8, opis: 'kondygnacje', ukryta: true },
   { nazwa: 'WYMIARY', kolor: 1, opis: 'wymiary' },
   { nazwa: 'LINIE_ZABUDOWY', kolor: 1, opis: 'linie zabudowy z planu' },
@@ -75,12 +78,20 @@ export function rysunekZeSceny(s: Scena, numer = 0): RysunekCad {
   for (const d of s.drogi) linia('DROGI', d.l, { zamknieta: false });
   if (w) {
     for (const b of w.bryly) {
-      const dach = b.g ? b.c + (b.n - 1) * b.k : b.h;
+      const dach = b.d ? b.d.o : b.g ? b.c + (b.n - 1) * b.k : b.h;
       linia('BUDYNKI', b.r, { h: dach });
+      for (const f of b.d?.f ?? [])
+        e.push({ t: 'sciana', w: 'DACH', p: f.map(([x, y]): XY => [x, y]), z: f.map((q) => q[2]) });
       if (b.g) linia('BUDYNKI', b.g, { z: dach, h: b.h - dach });
       for (let i = 1; i <= b.n; i++)
-        linia('KONDYGNACJE', i === b.n && b.g ? b.g : b.r, { z: i === b.n ? b.h : b.c + i * b.k });
-      tekst(b.o ?? srodek(b.r), `${b.n} kond., ${liczba(b.h)} m`, 1.4);
+        linia('KONDYGNACJE', i === b.n && b.g ? b.g : b.r, { z: i === b.n ? dach : b.c + i * b.k });
+      tekst(
+        b.o ?? srodek(b.r),
+        b.d
+          ? `${b.n} kond.${b.d.p ? ' z poddaszem' : ''}, ${liczba(b.h)} m, dach ${b.d.k}°`
+          : `${b.n} kond., ${liczba(b.h)} m`,
+        1.4,
+      );
     }
     linie('MIEJSCA_POSTOJOWE', w.stanowiska);
     linie('JEZDNIE', w.jezdnie);
@@ -137,6 +148,8 @@ export function przelicz(r: RysunekCad, f: (p: XY) => XY, uklad: string): Rysune
   return {
     ...r,
     uklad,
-    elementy: r.elementy.map((x) => (x.t === 'linia' ? { ...x, p: x.p.map(f) } : { ...x, p: f(x.p) })),
+    elementy: r.elementy.map((x) =>
+      x.t === 'linia' || x.t === 'sciana' ? { ...x, p: x.p.map(f) } : { ...x, p: f(x.p) },
+    ),
   };
 }

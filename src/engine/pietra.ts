@@ -4,19 +4,21 @@ import type { Bryla } from './typy.js';
 
 export interface Pietro {
   rzut: Pierscien;
-  /** Poziom podłogi i stropu nad terenem [m]. Parter sięga terenu, ostatnie piętro obejmuje stropodach. */
+  /** Poziom podłogi i stropu nad terenem [m]. Parter sięga terenu, ostatnie piętro obejmuje stropodach albo okap. */
   z0: number;
   z1: number;
 }
 
 /** Kondygnacje budynku od parteru w górę. Z tego samego korzystają widok 3D, DXF, IFC i GLB. */
 export function pietra(b: Bryla): Pietro[] {
+  // Pod dachem stromym ściany kończą się na okapie; na poddaszu zostaje z nich ścianka kolankowa.
+  const szczytScian = b.dach?.okap ?? b.wysokosc;
   return Array.from({ length: b.kondygnacje }, (_, k) => {
     const ostatnie = k === b.kondygnacje - 1;
     return {
       rzut: ostatnie && b.cofnieta ? b.cofnieta : b.rzut,
       z0: k === 0 ? 0 : b.cokol + k * b.wysokoscKondygnacji,
-      z1: ostatnie ? b.wysokosc : b.cokol + (k + 1) * b.wysokoscKondygnacji,
+      z1: ostatnie ? szczytScian : b.cokol + (k + 1) * b.wysokoscKondygnacji,
     };
   });
 }

@@ -4,10 +4,11 @@ import * as A from './analiza.js';
 import { BladZrodla, sprobuj } from './data/http.js';
 import { limityZTekstu, type OdczytLimitow } from './data/limity.js';
 import { rysunekPlanu, type StanPlanistyczny } from './data/plany.js';
+import type { LiniaZabudowy, TerenPlanu } from './data/tereny.js';
 import { POZA_ZASIEGIEM, type Zagrozenie } from './data/zagrozenia.js';
 import type { Ustalenia, Zabudowa } from './engine/typy.js';
 import type { Punkt } from './geo/geometria.js';
-import { naChlonnosc, type Parametry } from './parametry.js';
+import { naChlonnosc, type Parametry, ustalenia } from './parametry.js';
 import { plikiRaportu, schematParametrow, znajdz } from './server.js';
 import * as T from './tools/tekst.js';
 
@@ -32,6 +33,9 @@ export type CzescBadania =
       rysunek?: string;
       /** Limity ze strefy planu ogólnego, gdy nie ma planu miejscowego. */
       ogolny?: { ustalenia: Ustalenia; opis: string };
+      /** Tereny na działce i linie zabudowy, gdy gmina udostępnia rysunek planu w wektorach. */
+      tereny?: TerenPlanu[];
+      linie?: LiniaZabudowy[];
       proponowana: Zabudowa;
     }
   | ({ c: 'limity' } & LimityDlaStrony)
@@ -93,7 +97,7 @@ function odchudz(t: A.Teren): A.Teren {
     osm: t.osm && {
       budynki: t.osm.budynki.map((b) => ({ ...b, rzut: pierscienie(b.rzut), wysokosc: cm(b.wysokosc) })),
       drogi: t.osm.drogi.map((d) => ({ ...d, linia: d.linia.map(pkt) })),
-      naDzialce: t.osm.naDzialce,
+      naDzialce: t.osm.naDzialce.map((b) => ({ ...b, rzut: pierscienie(b.rzut), wysokosc: cm(b.wysokosc) })),
       linie: [],
       obszary: [],
       uslugi: [],
@@ -232,6 +236,8 @@ export async function badajDzialke(q: string, wyslij: (c: CzescBadania) => void)
       rysunek:
         rys?.ok && rys.dane ? `data:image/png;base64,${PNG.sync.write(rys.dane.png).toString('base64')}` : undefined,
       ogolny: p.mpzp.jest === false ? (A.limityZPlanuOgolnego(p) ?? undefined) : undefined,
+      tereny: p.mpzp.tereny?.map((x) => ({ ...x, obrys: pierscienie(x.obrys) })),
+      linie: p.mpzp.linie?.map((l) => ({ ...l, punkty: l.punkty.map(pkt) })),
       proponowana: proponowana(t, p),
     });
     if (p.mpzp.jest !== false && (p.mpzp.jest || p.mpzp.rysunek)) {
@@ -276,6 +282,16 @@ const ZapytaniePlik = z.object({
   parametry: schematParametrow,
   plik: z.enum(PLIKI),
   uchwala: z.object({ symbol: z.string().max(24), url: z.string().url().max(600) }).optional(),
+  /** Zasady z uchwały, których nie ma w parametrach rozmowy. */
+  dodatkowe: z
+    .object({
+      minIntensywnosc: z.number().min(0).max(20),
+      minWysokosc: z.number().min(0).max(250),
+      minKondygnacje: z.number().min(0).max(60),
+      wysokoscStromy: z.number().min(0).max(250),
+    })
+    .partial()
+    .optional(),
   ai: z.boolean().default(false),
 });
 
@@ -284,7 +300,11 @@ export async function plikDlaStrony(dane: unknown): Promise<{ nazwa: string; dan
   const p = ZapytaniePlik.parse(dane);
   const t = await znajdz(p.dzialka);
   const zrodlo = p.uchwala && `uchwała, teren ${p.uchwala.symbol}: ${p.uchwala.url}`;
-  const a = A.policz(t, naChlonnosc(p.parametry as Parametry), zrodlo);
+  const parametry = p.parametry as Parametry;
+  const plan = await sprobuj(A.plan(t));
+  const strefa = plan.ok ? A.strefaPlanu(plan.dane.mpzp, p.uchwala?.symbol ?? parametry.symbol) : undefined;
+  const u = { ...ustalenia(parametry), ...p.dodatkowe, ...(strefa ? { strefa } : {}) };
+  const a = A.policz(t, naChlonnosc(parametry, u), zrodlo);
   const [plik] = await plikiRaportu(a, { stopkaAi: p.ai, tylko: [p.plik] });
   if (!plik)
     throw new BladZrodla('Plik', 'przy tych limitach nie mieści się żaden budynek, więc nie ma czego zapisać', 409);

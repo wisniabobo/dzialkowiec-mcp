@@ -1,5 +1,5 @@
 import { type Obszar, type Pierscien, type Punkt, prostokat, suma, wewnatrz } from '../geo/geometria.js';
-import type { Linia, Scena, XY } from './scena.js';
+import type { Linia, Scena, ScenaWariantu, XY } from './scena.js';
 
 /**
  * Aksonometria koncepcji jako rysunek wektorowy: na okładkę raportu, do rozmowy bez widoku 3D i na stronę.
@@ -98,6 +98,10 @@ export function aksonometria(s: Scena, numer = 0, o: OpcjeAksonometrii = {}): st
     });
     return [p, q, ...boki];
   };
+  /** Cień połaci: otoczka cieni narożników okapu i końców kalenicy. */
+  const cienDachu = (f: [number, number, number][][]): Obszar => [
+    otoczka(f.flat().map(([x, y, z]) => ({ x: x + cienNaMetr[0] * z, y: y + cienNaMetr[1] * z }))),
+  ];
   const naLinie = (x: Obszar): Linia[] => x.map((r) => r.map((t): XY => [t.x, t.y]));
 
   const c: string[] = [];
@@ -115,7 +119,11 @@ export function aksonometria(s: Scena, numer = 0, o: OpcjeAksonometrii = {}): st
   }
   // Cień wszystkich brył naraz, żeby nakładające się plamy nie ciemniały podwójnie.
   const rzucajace = [
-    ...(w?.bryly ?? []).flatMap((b) => cien(b.g ? b.g : b.r, b.h).concat(b.g ? cien(b.r, b.c + (b.n - 1) * b.k) : [])),
+    ...(w?.bryly ?? []).flatMap((b) =>
+      b.d
+        ? cien(b.r, b.d.o).concat(cienDachu(b.d.f))
+        : cien(b.g ? b.g : b.r, b.h).concat(b.g ? cien(b.r, b.c + (b.n - 1) * b.k) : []),
+    ),
     ...s.sasiedzi.filter((b) => b.r.some((p) => u(p) > u0 && u(p) < u1)).flatMap((b) => cien(b.r, b.h)),
   ];
   if (rzucajace.length) c.push(poly(naLinie(suma(rzucajace)), BARWY_BRYL.tusz, 'fill-opacity=".13"'));
@@ -159,7 +167,8 @@ export function aksonometria(s: Scena, numer = 0, o: OpcjeAksonometrii = {}): st
   for (const b of s.sasiedzi) {
     if (!b.r.some((p) => u(p) > u0 - 5 && u(p) < u1 + 5 && v(p) > v0 - 5 && v(p) < v1 + 25)) continue;
     const r = poleXY(b.r) < 0 ? [...b.r].reverse() : b.r;
-    const jasna = b.w ? '#dde2e6' : BARWY_BRYL.sasiad;
+    const jasna = b.w ? '#efe3c9' : BARWY_BRYL.sasiad;
+    const kontur = b.w ? BARWY_BRYL.tusz : BARWY_BRYL.sasiadLinia;
     // Sąsiad stojący między patrzącym a działką zasłaniałby koncepcję, więc zostaje z niego sam obrys.
     const przed = obrys.some((p) => Math.abs(u(p) - u(r[0] as XY)) < 40 && v(p) > v(r[0] as XY)) && zaslania(r, b.h);
     obiekty.push({
@@ -167,13 +176,15 @@ export function aksonometria(s: Scena, numer = 0, o: OpcjeAksonometrii = {}): st
       rysuj: () =>
         przed
           ? `<path d="${d(r)}" fill="${BARWY_BRYL.sasiad}" fill-opacity=".7" stroke="${BARWY_BRYL.sasiadLinia}" stroke-width="${gr(1)}"/>`
-          : sciany(r, 0, b.h, jasna, BARWY_BRYL.sasiadLinia) +
-            `<path d="${d(r, b.h)}" fill="${b.w ? '#eceff1' : '#f8fafb'}" stroke="${BARWY_BRYL.sasiadLinia}" stroke-width="${gr(1)}"/>`,
+          : sciany(r, 0, b.h, jasna, kontur) +
+            `<path d="${d(r, b.h)}" fill="${b.w ? '#f6eeda' : '#f8fafb'}" stroke="${kontur}" stroke-width="${gr(1)}"/>`,
     });
   }
   const styl = STYLE[w?.rodzaj ?? 'wielorodzinna'] ?? (STYLE.wielorodzinna as Styl);
   for (const b of w?.bryly ?? []) {
-    const dach = b.g ? b.c + (b.n - 1) * b.k : b.h;
+    const dach = b.d ? b.d.o : b.g ? b.c + (b.n - 1) * b.k : b.h;
+    /** Na poddaszu okna są w szczytach i połaciach, a nie w niskiej ściance pod okapem. */
+    const pietra = b.d?.p ? b.n - 1 : b.g ? b.n - 1 : b.n;
     const okna =
       (od: number, doo: number, balkony: boolean, slepe: number[] = []): Detal =>
       (p, q, L, nn, sciana) => {
@@ -208,7 +219,13 @@ export function aksonometria(s: Scena, numer = 0, o: OpcjeAksonometrii = {}): st
     obiekty.push({
       rzut: b.r,
       rysuj: () => {
-        const t: string[] = [sciany(b.r, 0, dach, '#ffffff', BARWY_BRYL.tusz, okna(0, b.g ? b.n - 1 : b.n, true, b.s))];
+        const t: string[] = [sciany(b.r, 0, dach, '#ffffff', BARWY_BRYL.tusz, okna(0, pietra, true, b.s))];
+        if (b.d) {
+          t.push(dachStromy(b.d));
+          if (w?.rodzaj === 'szeregowa' || w?.rodzaj === 'blizniacza')
+            t.push(podzialy(b.r, dach, w.rodzaj === 'szeregowa' ? 6.5 : 0, b.h));
+          return t.join('');
+        }
         const pokrycie = b.z ? '#cfe3bf' : '#f4f6f7';
         t.push(
           `<path d="${d(b.r, dach)}" fill="${b.g ? '#eceff1' : pokrycie}" stroke="${BARWY_BRYL.tusz}" stroke-width="${gr(1.2)}"/>`,
@@ -225,8 +242,69 @@ export function aksonometria(s: Scena, numer = 0, o: OpcjeAksonometrii = {}): st
       },
     });
   }
+  /** Okna dachowe w dolnej połowie połaci, co drugą oś elewacji. */
+  const oknaPolaciowe = (q: [number, number, number][]): string => {
+    const [a, b, , d1] = q as [
+      [number, number, number],
+      [number, number, number],
+      [number, number, number],
+      [number, number, number],
+    ];
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    const S = Math.hypot(d1[0] - a[0], d1[1] - a[1], d1[2] - a[2]);
+    const ile = Math.max(1, Math.round(L / 5));
+    const na = (t: number, u: number) => {
+      const w = [0, 1, 2].map((i) => {
+        const [p0, p1, p2] = [a[i], b[i], d1[i]] as [number, number, number];
+        return p0 + (p1 - p0) * t + (p2 - p0) * u;
+      }) as [number, number, number];
+      return P([w[0], w[1]], w[2]).map(f).join(' ');
+    };
+    const [szer, od, doo] = [0.5 / L, 1.3 / S, 2.6 / S];
+    if (doo > 0.8) return '';
+    const okna = Array.from({ length: ile }, (_, i) => {
+      const t = (i + 0.5) / ile;
+      return `M${na(t - szer, od)}L${na(t + szer, od)}L${na(t + szer, doo)}L${na(t - szer, doo)}Z`;
+    });
+    return `<path d="${okna.join('')}" fill="${BARWY_BRYL.szklo}" stroke="#fff" stroke-width="${gr(0.6)}"/>`;
+  };
+  /** Połacie i szczyty od najdalszych; tylko te, które widać z tej strony. */
+  const dachStromy = ({ f: sciany3d, p: poddasze }: NonNullable<ScenaWariantu['bryly'][number]['d']>): string =>
+    sciany3d
+      .map((q, i) => {
+        const [a, b1, c1] = q as [[number, number, number], [number, number, number], [number, number, number]];
+        const [ax, ay, az] = [b1[0] - a[0], b1[1] - a[1], b1[2] - a[2]];
+        const [bx, by, bz] = [c1[0] - a[0], c1[1] - a[1], c1[2] - a[2]];
+        const n = { x: ay * bz - az * by, y: az * bx - ax * bz, z: ax * by - ay * bx };
+        const L = Math.hypot(n.x, n.y, n.z) || 1;
+        const widac = (-v([n.x, n.y]) * cF + n.z * sF) / L;
+        const dalej = q.reduce((s, x) => s + v([x[0], x[1]]), 0) / q.length;
+        const jasno = Math.max(0, (n.x * slonce.x * 0.8 + n.y * slonce.y * 0.8 + n.z * 0.6) / L);
+        return { q, i, widac, dalej, jasno };
+      })
+      .filter((x) => x.widac > 0.01)
+      .sort((x, y) => y.dalej - x.dalej)
+      .map(({ q, i, jasno }) => {
+        const szczyt = i > 1;
+        const sciezka = `M${q.map(([x, y, z]) => P([x, y], z).map(f).join(' ')).join('L')}Z`;
+        const kolor = szczyt ? sciemnij('#ffffff', 0.13 * (1 - jasno)) : sciemnij('#c9ced3', 0.22 * (1 - jasno));
+        const obraz = `<path d="${sciezka}" fill="${kolor}" stroke="${BARWY_BRYL.tusz}" stroke-width="${gr(1.2)}" stroke-linejoin="round"/>`;
+        if (!poddasze) return obraz;
+        if (!szczyt) return obraz + oknaPolaciowe(q as [number, number, number][]);
+        // Okno poddasza na środku szczytu, w dolnej połowie trójkąta.
+        const [a, e, k] = q as [[number, number, number], [number, number, number], [number, number, number]];
+        const L = Math.hypot(e[0] - a[0], e[1] - a[1]);
+        const [z0, z1] = [a[2] + 0.1 * (k[2] - a[2]), a[2] + 0.42 * (k[2] - a[2])];
+        const na = (t: number, z: number) =>
+          P([a[0] + (e[0] - a[0]) * t, a[1] + (e[1] - a[1]) * t], z)
+            .map(f)
+            .join(' ');
+        const u = Math.min(0.16, 0.8 / L);
+        return `${obraz}<path d="M${na(0.5 - u, z0)}L${na(0.5 + u, z0)}L${na(0.5 + u, z1)}L${na(0.5 - u, z1)}Z" fill="${BARWY_BRYL.szklo}"/>`;
+      })
+      .join('');
   /** Granice między segmentami szeregu albo połówkami bliźniaka: kreska przez dach i widoczną ścianę. */
-  const podzialy = (r: Linia, wys: number, modul: number): string => {
+  const podzialy = (r: Linia, wys: number, modul: number, kalenica = wys): string => {
     const [a, z] = najdluzsza(r);
     const L = Math.hypot(z[0] - a[0], z[1] - a[1]);
     const ile = modul ? Math.round(L / modul) : 2;
@@ -237,7 +315,13 @@ export function aksonometria(s: Scena, numer = 0, o: OpcjeAksonometrii = {}): st
       const p: XY = [a[0] + (z[0] - a[0]) * t, a[1] + (z[1] - a[1]) * t];
       const q: XY = [p[0] + nx * szer, p[1] + ny * szer];
       const bliska = v(p) < v(q) ? p : q;
-      return `<path d="M${P(p, wys).map(f).join(' ')}L${P(q, wys).map(f).join(' ')}M${P(bliska, wys).map(f).join(' ')}L${P(bliska).map(f).join(' ')}" fill="none" stroke="${BARWY_BRYL.linia}" stroke-width="${gr(0.8)}"/>`;
+      const naDachu =
+        kalenica > wys
+          ? `${P(bliska, wys).map(f).join(' ')}L${P([(p[0] + q[0]) / 2, (p[1] + q[1]) / 2], kalenica)
+              .map(f)
+              .join(' ')}`
+          : `${P(p, wys).map(f).join(' ')}L${P(q, wys).map(f).join(' ')}`;
+      return `<path d="M${naDachu}M${P(bliska, wys).map(f).join(' ')}L${P(bliska).map(f).join(' ')}" fill="none" stroke="${BARWY_BRYL.linia}" stroke-width="${gr(0.8)}"/>`;
     }).join('');
   };
   /** Wyjście z szybu windy na środku dachu. */
@@ -312,6 +396,24 @@ export function aksonometria(s: Scena, numer = 0, o: OpcjeAksonometrii = {}): st
     `<g transform="translate(${W - 34} 40) rotate(${f(kat)})"><path d="M0 -20L6 10L0 5L-6 10Z" fill="${BARWY_BRYL.tusz}"/></g><text x="${W - 34}" y="72" font-size="12" font-weight="600" text-anchor="middle" fill="${BARWY_BRYL.tusz}">N</text>`,
   );
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" font-family="Barlow, 'DIN Alternate', 'Segoe UI', sans-serif" role="img" aria-label="Aksonometria koncepcji"><defs><clipPath id="kadr3d"><rect width="${W}" height="${H}"/></clipPath></defs><rect width="${W}" height="${H}" fill="#ffffff"/><g clip-path="url(#kadr3d)">${c.join('')}</g></svg>`;
+}
+
+/** Najmniejszy wielokąt wypukły obejmujący punkty, przeciwnie do ruchu wskazówek zegara. */
+function otoczka(punkty: Punkt[]): Pierscien {
+  const p = [...punkty].sort((a, b) => a.x - b.x || a.y - b.y);
+  const pol = (lista: Punkt[]) => {
+    const w: Punkt[] = [];
+    for (const q of lista) {
+      for (;;) {
+        const [a, b] = [w.at(-2), w.at(-1)];
+        if (!a || !b || (b.x - a.x) * (q.y - a.y) - (b.y - a.y) * (q.x - a.x) > 0) break;
+        w.pop();
+      }
+      w.push(q);
+    }
+    return w.slice(0, -1);
+  };
+  return [...pol(p), ...pol(p.reverse())];
 }
 
 interface Styl {

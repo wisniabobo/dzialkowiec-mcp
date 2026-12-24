@@ -709,13 +709,60 @@ pre button {
   font-size: 15px;
   color: var(--szary);
 }
+.liczba {
+  line-height: 1.25;
+}
 .panel .liczba input {
-  width: 6em;
+  width: 5em;
   flex: none;
   color: var(--tusz);
 }
+/* Pola z wyborem zajmują cały wiersz, a nie szerokość liczby. */
+.panel .liczba select {
+  margin-top: 0;
+}
 .panel select {
   margin-top: 4px;
+}
+.reguly {
+  grid-column: 1 / -1;
+  border-top: 1px solid var(--linia);
+  padding-top: 8px;
+}
+.reguly > summary {
+  font-weight: 600;
+  font-size: 16px;
+  padding: 2px 0 8px;
+}
+.reguly .pola {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 0 28px;
+}
+/* Pole wyboru stoi przed swoim opisem, w jednym wierszu. */
+.limit.tak {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr);
+  gap: 0 9px;
+  align-items: start;
+}
+.limit.tak label {
+  order: 2;
+}
+.limit.tak .liczba {
+  order: 1;
+  padding-top: 3px;
+}
+.limit.tak .zrodlo {
+  order: 3;
+  grid-column: 2;
+}
+.panel .limit.tak input {
+  width: 19px;
+  height: 19px;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--czerwien);
 }
 .zrodlo {
   font-size: 14px;

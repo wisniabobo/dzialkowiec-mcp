@@ -74,7 +74,7 @@ export class PodgladCad {
 
   private narysuj(): void {
     const wazne = this.rysunek.elementy.filter((e) => /DZIALK|BUDYN|GRANIC/i.test(e.w));
-    const punkty = (e: ElementCad): XY[] => (e.t === 'linia' ? e.p : [e.p]);
+    const punkty = (e: ElementCad): XY[] => (e.t === 'linia' || e.t === 'sciana' ? e.p : [e.p]);
     const kadrowane = (wazne.length ? wazne : this.rysunek.elementy).flatMap(punkty);
     const zakres = (i: 0 | 1) =>
       kadrowane.reduce<XY>(([a, b], p) => [Math.min(a, p[i]), Math.max(b, p[i])], [Infinity, -Infinity]);
@@ -96,10 +96,10 @@ export class PodgladCad {
     for (const e of this.rysunek.elementy) {
       const g = this.g.get(e.w);
       if (!g) continue;
-      if (e.t === 'linia') {
+      if (e.t === 'linia' || e.t === 'sciana') {
         const s = sciezki.get(g) ?? { zwykla: '', kreska: '' };
-        s[e.kreska ? 'kreska' : 'zwykla'] +=
-          `M${e.p.map((p) => T(p).map(f).join(' ')).join('L')}${e.zamknieta ? 'Z' : ''}`;
+        const [kreska, zamknieta] = e.t === 'linia' ? [e.kreska, e.zamknieta] : [false, true];
+        s[kreska ? 'kreska' : 'zwykla'] += `M${e.p.map((p) => T(p).map(f).join(' ')).join('L')}${zamknieta ? 'Z' : ''}`;
         sciezki.set(g, s);
         this.wierzcholki.push(...e.p);
       } else if (e.t === 'kolo') {

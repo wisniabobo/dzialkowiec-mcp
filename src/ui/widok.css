@@ -464,6 +464,15 @@ h2 {
 b {
   font-weight: 600;
 }
+.opis > section.zastane {
+  grid-column: 1 / -1;
+  order: -2;
+  border-left: 0;
+  border-bottom: 1px solid var(--linia);
+}
+.opis .zastane p {
+  margin: 0 0 6px;
+}
 .opis > section.chwyty {
   grid-column: 1 / -1;
   order: -1;
