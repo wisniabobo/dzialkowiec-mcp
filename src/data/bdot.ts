@@ -3,7 +3,7 @@ import { odlegloscOdBrzegu, ramkaObszaru, wewnatrz } from '../geo/geometria.js';
 import { GODZINA } from './http.js';
 import { mapa, rysowany } from './ogc.js';
 
-const BDOT = 'https://mapy.geoportal.gov.pl/wss/service/pub/guest/kompozycja_BDOT10k_WMS/MapServer/WMSServer';
+export const BDOT = 'https://mapy.geoportal.gov.pl/wss/service/pub/guest/kompozycja_BDOT10k_WMS/MapServer/WMSServer';
 export const ZRODLO_BDOT = 'Mapa topograficzna BDOT10k (GUGiK)';
 
 /** Warstwy urzędowej mapy topograficznej i odległość, do której szukamy [m]. */

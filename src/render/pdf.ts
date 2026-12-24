@@ -30,7 +30,7 @@ import {
   TUSZ,
   ZIELEN,
 } from './arkusze.js';
-import { rysujRzut } from './rzut.js';
+import { rzutAnalizy } from './rzut.js';
 import type { Scena } from './scena.js';
 
 /** Raport jako zestaw arkuszy A4 z ramką i tabelką rysunkową. Plan zagospodarowania jest w prawdziwej skali. */
@@ -201,14 +201,7 @@ function zagospodarowanie(s: Arkusze, d: DanePdf, w: Wariant): void {
   };
   s.nowy('Zagospodarowanie terenu', `1:${skala}`);
   s.tytul(`Zagospodarowanie terenu, ${w.nazwa.toLowerCase()}`);
-  const rysunek = rysujRzut(dz, {
-    wariant: w,
-    obszarZabudowy: a.wynik.obszarZabudowy,
-    budynki: a.teren.osm?.budynki,
-    drogi: a.teren.osm?.drogi,
-    szerokosc: Math.round(POLE.w / 0.7),
-    okno,
-  });
+  const rysunek = rzutAnalizy(a, 0, { wariant: w, szerokosc: Math.round(POLE.w / 0.7), okno });
   s.y += s.svg(rysunek, POLE.x, POLE.w) + 7;
   s.tekst(
     `Rysunek w skali 1:${skala} przy druku na A4 bez dopasowania do strony. Wymiary w metrach. Układ jest policzony: zachowuje odległości z warunków technicznych, a miejsca postojowe, dojazd i plac zabaw mają swoje miejsce na terenie. Podkład: ewidencja gruntów (GUGiK), drogi i budynki © współtwórcy OpenStreetMap.`,

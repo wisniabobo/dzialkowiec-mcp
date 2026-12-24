@@ -22,7 +22,7 @@ import { instrukcje } from './instrukcje.js';
 import { naChlonnosc, type Parametry, saLimity, ustalenia } from './parametry.js';
 import { raportPdf } from './render/pdf.js';
 import { svgNaPng } from './render/png.js';
-import { rysujRzut } from './render/rzut.js';
+import { rzutAnalizy } from './render/rzut.js';
 import { type Scena, zbudujScene } from './render/scena.js';
 import * as T from './tools/tekst.js';
 import { WERSJA, zasob } from './zasoby.js';
@@ -118,6 +118,12 @@ const parametry = {
   parkowanie: z.enum(['auto', 'naziemne', 'podziemne']).optional(),
   parter_uslugowy: z.boolean().optional(),
   min_dzialka: z.number().positive().optional().describe('m² na dom'),
+  symbol: z
+    .string()
+    .max(24)
+    .optional()
+    .describe('teren planu, np. 12MN: gdy urząd go nie podaje albo działka leży w kilku'),
+  istniejace: z.enum(['zostaja', 'rozbiorka']).optional().describe('co z budynkami, które już stoją na działce'),
   droga_od_boku: z.string().max(20).optional().describe('litery boków, np. „A,C”'),
   w_granicy: z.string().max(20).optional().describe('litery boków, przy których plan pozwala budować w granicy'),
 };
@@ -133,6 +139,19 @@ export async function znajdz(q: string): Promise<A.Teren> {
   return A.wczytaj(t.wybor);
 }
 
+/** Limity odczytane z uchwały dla terenu działki; null, gdy się nie dało albo trwa to dłużej niż `czekaj` ms. */
+async function zUchwaly(
+  t: A.Teren,
+  s: StanPlanistyczny,
+  zabudowa: Zabudowa,
+  symbol: string | undefined,
+  czekaj: number,
+): Promise<A.LimityPlanu | null> {
+  const czytaj = () => sprobuj(A.limityZUchwaly(s, zabudowa, symbol));
+  const x = await zaCzas(`limity|${t.nazwa}|${zabudowa}|${symbol ?? ''}`, czytaj, czekaj);
+  return x?.dane.ok ? x.dane.dane : null;
+}
+
 /**
  * Czat nie podał limitów. Przy planie miejscowym sięgamy po uchwałę, a strefa planu ogólnego wchodzi w grę tylko
  * wtedy, gdy planu miejscowego nie ma, bo to on wiąże przy pozwoleniu.
@@ -141,10 +160,10 @@ async function limityBezPodania(
   t: A.Teren,
   s: StanPlanistyczny,
   zabudowa: Zabudowa,
+  symbol: string | undefined,
 ): Promise<{ ustalenia: Ustalenia; opis?: string }> {
   if (s.mpzp.jest !== false) {
-    const x = await zaCzas(`limity|${t.nazwa}|${zabudowa}`, () => sprobuj(A.limityZUchwaly(s, zabudowa)), 25_000);
-    const z = x?.dane.ok ? x.dane.dane : null;
+    const z = await zUchwaly(t, s, zabudowa, symbol, 25_000);
     if (z?.zakaz)
       throw new BladZrodla(
         'Chłonność',
@@ -157,6 +176,12 @@ async function limityBezPodania(
         opis: `uchwała dla terenu ${z.symbol}, odczyt automatyczny, do sprawdzenia z tekstem: ${z.url}`,
       };
   }
+  if (s.mpzp.symbol && s.bledy.length)
+    throw new BladZrodla(
+      'Chłonność',
+      `teren ${s.mpzp.symbol} jest znany, ale rejestr z linkami do uchwał teraz nie odpowiada (${s.bledy[0]}). Ponów to wywołanie za minutę albo znajdź uchwałę w internecie i przeczytaj ją przez czytaj_uchwale`,
+      503,
+    );
   // Wynik bez limitów wyglądałby jak odpowiedź, a byłby zgadywaniem: plan może tu dopuszczać dwa piętra albo sam trawnik.
   if (s.mpzp.jest || s.mpzp.rysunek)
     throw new BladZrodla(
@@ -172,16 +197,56 @@ async function limityBezPodania(
   };
 }
 
+/** Czego nie podano w rozmowie, a jest w uchwale: te limity też wiążą, więc nie wolno ich pominąć. */
+async function dolozZUchwaly(
+  t: A.Teren,
+  s: StanPlanistyczny,
+  zabudowa: Zabudowa,
+  symbol: string | undefined,
+  podane: Ustalenia,
+): Promise<{ ustalenia: Ustalenia; opis: string }> {
+  const z = s.mpzp.jest === false ? null : await zUchwaly(t, s, zabudowa, symbol, 8000);
+  const zPlanu = z ? A.ustaleniaZLimitow(z.limity, zabudowa, t.dzialka.powierzchnia) : {};
+  const nowe = Object.fromEntries(
+    Object.entries(zPlanu).filter(([k, v]) => v !== undefined && podane[k as keyof Ustalenia] === undefined),
+  ) as Ustalenia;
+  // Parking na mieszkanie i na 100 m² to dwa sposoby liczenia tego samego.
+  if (podane.miejscNa100m2 !== undefined) delete nowe.miejscNaMieszkanie;
+  if (podane.miejscNaMieszkanie !== undefined) delete nowe.miejscNa100m2;
+  const ile = Object.keys(nowe).length;
+  return {
+    ustalenia: { ...nowe, ...podane },
+    opis: [
+      'podane w rozmowie',
+      z && ile > 0 && `resztę dołożono z uchwały dla terenu ${z.symbol} (${z.url}); podany parametr ma pierwszeństwo`,
+      z?.zakaz && `UWAGA: uchwała zakazuje tu stawiania budynków: „${z.zakaz}”`,
+    ]
+      .filter(Boolean)
+      .join('; '),
+  };
+}
+
 export async function policzDla(t: A.Teren, p: Parametry): Promise<A.Analiza> {
   let u = ustalenia(p);
   let zrodlo: string | undefined;
-  if (!saLimity(u)) {
-    const s = await sprobuj(A.plan(t));
-    if (s.ok) {
-      const z = await limityBezPodania(t, s.dane, p.zabudowa as Zabudowa);
-      u = { ...z.ustalenia, ...u };
-      zrodlo = z.opis;
-    }
+  const plan = await sprobuj(A.plan(t));
+  if (plan.ok) {
+    const { mpzp } = plan.dane;
+    const strefa = A.strefaPlanu(mpzp, p.symbol);
+    const naDzialce = (mpzp.tereny ?? []).filter((x) => x.udzial > 0.01);
+    if (p.symbol && !strefa && naDzialce.length)
+      throw new BladZrodla(
+        'Chłonność',
+        `terenu ${p.symbol} nie ma na tej działce. Według rysunku planu leży ona w: ${naDzialce.map((x) => `${x.symbol} (${T.proc(x.udzial)})`).join(', ')}`,
+        400,
+      );
+    const symbol = p.symbol ?? mpzp.symbol;
+    const zabudowa = p.zabudowa as Zabudowa;
+    const z = saLimity(u)
+      ? await dolozZUchwaly(t, plan.dane, zabudowa, symbol, u)
+      : await limityBezPodania(t, plan.dane, zabudowa, symbol);
+    u = { ...z.ustalenia, ...u, ...(strefa ? { strefa } : {}) };
+    zrodlo = z.opis;
   }
   const a = A.policz(t, naChlonnosc(p, u), zrodlo);
   // Przez HTTP kolejne pytanie o tę samą analizę może trafić do innego procesu, więc przepis na nią zostaje na dysku.
@@ -201,14 +266,7 @@ interface Przepis {
 export async function rzutPng(a: A.Analiza, wariant = 0, szerokosc = 760): Promise<Buffer> {
   return svgNaPng(rzutSvg(a, wariant, szerokosc));
 }
-export const rzutSvg = (a: A.Analiza, wariant = 0, szerokosc = 760): string =>
-  rysujRzut(a.wynik.dzialka, {
-    wariant: a.wynik.warianty[wariant],
-    obszarZabudowy: a.wynik.obszarZabudowy,
-    budynki: a.teren.osm?.budynki,
-    drogi: a.teren.osm?.drogi,
-    szerokosc,
-  });
+export const rzutSvg = (a: A.Analiza, wariant = 0, szerokosc = 760): string => rzutAnalizy(a, wariant, { szerokosc });
 
 const dataMiesiecyTemu = (n: number): string => {
   const d = new Date();

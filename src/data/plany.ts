@@ -13,6 +13,8 @@ import { naBialym, narysujObrys } from '../render/nakladka.js';
 import { adresZRejestru } from './dzienniki.js';
 import { GODZINA, json, sprobuj } from './http.js';
 import { atrybutyGeoserver, lista, mapa, rysowany, tabelaHtml, wfs, type Xml, xml, zapytajPunkt } from './ogc.js';
+import { niebudowlany } from './symbole.js';
+import { type LiniaZabudowy, rysunekWektorowy, type TerenPlanu } from './tereny.js';
 
 const REJESTR = 'https://rejestr-urbanistyczny.gov.pl/uslugi-sieciowe';
 const INTEGRACJA = 'https://mapy.geoportal.gov.pl/wss/ext';
@@ -64,7 +66,11 @@ export interface PlanMiejscowy {
   /** Działka leży tuż za granicą planu: tyle metrów od najbliższego terenu na rysunku. */
   planObok?: number;
   akty: AktPlanu[];
+  /** Symbol terenu, w którym leży działka; gdy terenów jest kilka, ten, na którym da się budować. */
   symbol?: string;
+  /** Tereny na działce i tuż przy niej z dokładnymi granicami. Tylko w gminach, które udostępniają wektory. */
+  tereny?: TerenPlanu[];
+  linie?: LiniaZabudowy[];
   atrybuty: Record<string, string>;
   linki: string[];
 }
@@ -234,13 +240,19 @@ export function odpowiedzGminy(html: string): OdpowiedzGminy {
   };
 }
 
-export async function stanPlanistyczny(d: Dzialka): Promise<StanPlanistyczny> {
+/** Od takiej części działki teren budowlany jest ważniejszy niż większa od niego droga albo zieleń. */
+const ZNACZACY = 0.15;
+const glownyTeren = (t: TerenPlanu[]): TerenPlanu | undefined =>
+  t.find((x) => x.udzial >= ZNACZACY && !niebudowlany(x.symbol)) ?? t[0];
+
+/** `gmina`: sześć cyfr kodu TERYT; bez niego nie pytamy o wektorowe rysunki planów. */
+export async function stanPlanistyczny(d: Dzialka, gmina = ''): Promise<StanPlanistyczny> {
   const punkty = punktyKontrolne(d);
   const srodek = punkty[0] as Punkt;
   const mpzpWarstwy = 'APP.MPZP.PrawnieWiazacyLubRealizowany,APP.MPZP.WTrakciePrzyjmowania,APP.MPZP.WOpracowaniu';
   const r = { zrodlo: 'Rejestr Urbanistyczny', waznosc: 6 * GODZINA, limitCzasu: 9000, proby: 1 };
   const g = { zrodlo: 'Integracja planów (GUGiK)', waznosc: 6 * GODZINA, limitCzasu: 9000, proby: 1 };
-  const [mpzp, pog, projekt, rysunek, atrybuty, pogG, projektG] = await Promise.all([
+  const [mpzp, pog, projekt, rysunek, atrybuty, pogG, projektG, wektory] = await Promise.all([
     sprobuj(Promise.all(punkty.map((p) => zapytajPunkt(`${REJESTR}/wms-mpzp/wms`, mpzpWarstwy, p, 'text/plain', r)))),
     sprobuj(
       Promise.all(
@@ -278,7 +290,9 @@ export async function stanPlanistyczny(d: Dzialka): Promise<StanPlanistyczny> {
         g,
       ),
     ),
+    sprobuj(rysunekWektorowy(d, gmina)),
   ]);
+  const w = wektory.ok ? wektory.dane : null;
 
   const akty = new Map<string, AktPlanu>();
   if (mpzp.ok)
@@ -294,18 +308,28 @@ export async function stanPlanistyczny(d: Dzialka): Promise<StanPlanistyczny> {
           strona: p['Link do Rejestru Urbanistycznego'],
         });
     }
-  const gmina: OdpowiedzGminy = atrybuty.ok
+  const serwis: OdpowiedzGminy = atrybuty.ok
     ? odpowiedzGminy(atrybuty.dane)
     : { stan: 'blad', pola: {}, linki: [], symbol: undefined };
   const wRejestrze = [...akty.values()].some((a) => a.obowiazuje);
-  if (!wRejestrze && gmina.akt) akty.set(gmina.akt.id || 'gmina', gmina.akt);
+  const uchwala = w?.uchwala;
+  if (!wRejestrze && serwis.akt) akty.set(serwis.akt.id || 'gmina', serwis.akt);
+  else if (!wRejestrze && w)
+    akty.set('gmina', {
+      id: '',
+      tytul: uchwala?.nazwa ?? '',
+      obowiazuje: true,
+      status: 'według serwisu gminy',
+      od: uchwala?.od,
+      uchwala: uchwala?.numer,
+    });
 
   // Trzy niezależne dowody. Rejestr jest niepełny, a serwisy gmin odpowiadają „brak wyniku” także tam, gdzie na
   // działce leży rysunek planu, więc „nie ma planu” wolno napisać dopiero, gdy milczą wszystkie trzy.
   const naDzialce = rysunek.ok ? (rysunek.dane?.wDzialce ?? 0) : null;
   const dowod = wRejestrze
     ? 'rejestr'
-    : gmina.stan === 'plan'
+    : serwis.stan === 'plan' || w
       ? 'gmina'
       : naDzialce !== null && naDzialce >= 0.5
         ? 'rysunek'
@@ -314,13 +338,13 @@ export async function stanPlanistyczny(d: Dzialka): Promise<StanPlanistyczny> {
   // wyniku” na działce jest wiarygodny: plan kończy się przed nią.
   const obok = rysunek.ok && (naDzialce ?? 1) < 0.002 ? rysunek.dane?.obok : undefined;
   const pozaPlanem =
-    !dowod && gmina.stan === 'pusto' && obok
+    !dowod && serwis.stan === 'pusto' && obok
       ? await sprobuj(zapytajPunkt(KIMPZP, 'plany', obok.punkt, 'text/html', g)).then(
           (x) => x.ok && odpowiedzGminy(x.dane).stan === 'plan',
         )
       : false;
   const slad = rysunek.ok ? !!rysunek.dane && !pozaPlanem : null;
-  const jest = dowod ? true : mpzp.ok && gmina.stan === 'pusto' && slad === false ? false : null;
+  const jest = dowod ? true : mpzp.ok && serwis.stan === 'pusto' && slad === false ? false : null;
 
   let uchwalony = pog.ok ? planOgolny(pog.dane.flatMap(atrybutyGeoserver)) : null;
   const zGugik = pogG.ok ? planOgolnyGugik(pogG.dane) : null;
@@ -351,9 +375,11 @@ export async function stanPlanistyczny(d: Dzialka): Promise<StanPlanistyczny> {
       rysunek: slad,
       planObok: pozaPlanem ? Math.round(obok?.odleglosc ?? 0) : undefined,
       akty: [...akty.values()],
-      symbol: gmina.symbol,
-      atrybuty: gmina.pola,
-      linki: gmina.linki,
+      symbol: (w && glownyTeren(w.tereny)?.symbol) ?? serwis.symbol,
+      tereny: w?.tereny,
+      linie: w?.linie,
+      atrybuty: uchwala ? { ...serwis.pola, numer_uchwaly: uchwala.numer } : serwis.pola,
+      linki: serwis.linki,
     },
     pog: uchwalony,
     pogProjekt,

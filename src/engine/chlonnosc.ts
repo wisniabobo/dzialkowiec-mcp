@@ -2,7 +2,6 @@ import { type Dzialka, ksztalt, type Sasiedztwo } from '../geo/dzialka.js';
 import {
   type Obszar,
   obrocObszar,
-  obwod,
   odleglosc,
   odlegloscObszarow,
   odsun,
@@ -35,14 +34,19 @@ import {
   wysokoscBudynku,
   zielenNaDachu,
 } from './bilans.js';
+import { drugiScenariusz, ocenIstniejace, type StanIstniejacy, trakt } from './istniejace.js';
 import { DOMYSLNA_LINIA_ZABUDOWY, obszarZabudowy, odsuniecie, WASKA_ODLEGLOSC, type WarunkiObszaru } from './obszar.js';
 import { cofnij } from './pietra.js';
+import { pasyScian, przylega, type ScianaWGranicy, scianyWGranicy, zestawyScian } from './plomba.js';
 import { MODEL, uzytkowa } from './pum.js';
 import { czyDomy, czyUzytkowa, RODZAJE } from './rodzaje.js';
 import { OKNO_PARTERU, type PozycjaSlonca, sloncePodczasRownonocy, zbadajSlonce, zbieznoscPuwg } from './slonce.js';
+import { czescWTerenie, przedLinia } from './strefa.js';
 import { zaplanujTeren } from './teren.js';
 import type {
   Bryla,
+  BudynekIstniejacy,
+  BudynekSasiada,
   Chlonnosc,
   Chwyt,
   Dzwignia,
@@ -57,7 +61,7 @@ import type {
   Zabudowa,
   Zalozenia,
 } from './typy.js';
-import { kierunki, paski, poleUkladu, rzutPlacu, type Skrzydlo, skroc, ukladyObrzezne } from './uklad.js';
+import { kierunki, paski, poleUkladu, rzutPlacu, rzutSkrzydla, type Skrzydlo, skroc, ukladyObrzezne } from './uklad.js';
 import { type Rynek, WZORCE } from './wzorce.js';
 
 export interface ZapytanieChlonnosci {
@@ -71,6 +75,56 @@ export interface ZapytanieChlonnosci {
   dlugosc: number;
   /** Jakie mieszkania naprawdę buduje się w okolicy (Rejestr Cen Nieruchomości). */
   rynek?: Rynek;
+  /** Budynki, które już stoją na działce. */
+  istniejace?: BudynekIstniejacy[];
+}
+
+/** Zapytanie po uwzględnieniu rysunku planu i tego, co już stoi. */
+interface Zapytanie extends ZapytanieChlonnosci {
+  /** Pas przed liniami zabudowy z rysunku planu. */
+  przedLinia?: Obszar;
+  stan?: StanIstniejacy;
+  /** Obrysy budynków, które zostają. */
+  stoja?: Obszar;
+  /** Ściany sąsiadów stojące dokładnie w granicy działki. */
+  sciany?: ScianaWGranicy[];
+  uwagi?: string[];
+}
+
+/**
+ * Zanim cokolwiek ustawimy: działkę zawężamy do terenu planu, z linii zabudowy robimy pas bez budynków, a to, co ma
+ * zostać, traktujemy jak budynek sąsiada, od którego trzeba zachować odległości.
+ */
+function przygotuj(z: ZapytanieChlonnosci): Zapytanie {
+  const s = z.ustalenia.strefa;
+  const uwagi: string[] = [];
+  const dzialka = s ? czescWTerenie(z.dzialka, s) : z.dzialka;
+  if (s && dzialka.powierzchnia < 0.985 * z.dzialka.powierzchnia) {
+    const reszta = s.reszta.filter((r) => r.udzial > 0.01).map((r) => `${r.symbol} ${proc(r.udzial)}`);
+    uwagi.push(
+      `W terenie ${s.symbol} leży ${pl(dzialka.powierzchnia)} z ${pl(z.dzialka.powierzchnia)} m² działki${reszta.length ? ` (reszta: ${reszta.join(', ')})` : ''}. Wskaźniki i budynki policzono tylko dla tej części.`,
+    );
+  }
+  const linie = s?.linie.length ? przedLinia(dzialka, s) : undefined;
+  if (linie?.niepewne)
+    uwagi.push('Części linii zabudowy z rysunku planu program nie umiał przypisać do ulicy. Sprawdź je na rysunku.');
+  const stan = ocenIstniejace(z.istniejace, dzialka, z.zalozenia?.istniejace) ?? undefined;
+  const zostaja = (z.istniejace ?? []).filter((b) => stan?.budynki.some((q) => q.zostaje && q.rzut === b.rzut));
+  const sciany = scianyWGranicy(dzialka, z.otoczenie.budynki);
+  // Budynek stojący głównie u sąsiada jest już na liście sąsiadów, więc tu dokładamy tylko te z działki.
+  const nowiSasiedzi = zostaja.filter((b) => b.naTerenie > 0.5 * b.powierzchnia);
+  return {
+    ...z,
+    dzialka,
+    przedLinia: linie?.obszar.length ? linie.obszar : undefined,
+    stan,
+    stoja: zostaja.length ? zostaja.flatMap((b) => b.rzut) : undefined,
+    sciany: sciany.length ? sciany : undefined,
+    otoczenie: nowiSasiedzi.length
+      ? { ...z.otoczenie, budynki: [...z.otoczenie.budynki, ...nowiSasiedzi] }
+      : z.otoczenie,
+    uwagi,
+  };
 }
 
 const pl = (v: number, m = 0) => v.toLocaleString('pl-PL', { minimumFractionDigits: 0, maximumFractionDigits: m });
@@ -80,7 +134,9 @@ const proc = (v: number) => `${pl(v * 100, 1)}%`;
  * Sprawdza cudzy projekt: te same reguły i ten sam model powierzchni, ale budynki zostają tam,
  * gdzie narysował je architekt.
  */
-export function ocenProjekt(z: ZapytanieChlonnosci, budynki: Pierscien[], kondygnacje: number): Chlonnosc {
+export function ocenProjekt(zapytanie: ZapytanieChlonnosci, budynki: Pierscien[], kondygnacje: number): Chlonnosc {
+  // Projekt pokazuje stan docelowy, więc zakładamy, że to, co stoi teraz, architekt już wziął pod uwagę.
+  const z = przygotuj({ ...zapytanie, istniejace: undefined });
   const { limity, program, parametry, uwagi } = rozstrzygnij(z);
   const zbieznosc = zbieznoscPuwg(z.dlugosc, z.szerokosc);
   const x: Kontekst = {
@@ -136,21 +192,14 @@ export function ocenProjekt(z: ZapytanieChlonnosci, budynki: Pierscien[], kondyg
   };
 }
 
-/** Szerokość skrzydła: krótszy bok prostokąta o tym samym polu i obwodzie. */
-const trakt = (o: Obszar): number => {
-  const [p, L] = [pole(o), o.reduce((s, r) => s + obwod(r), 0)];
-  const d = L * L - 16 * p;
-  return d > 0 ? (L - Math.sqrt(d)) / 4 : Math.sqrt(p);
-};
-
 /** Rozstrzyga, skąd bierze się każda liczba: z planu, z przepisu czy z założenia. */
-function rozstrzygnij(z: ZapytanieChlonnosci) {
+function rozstrzygnij(z: Zapytanie) {
   const u = z.ustalenia;
   const rodzaj = RODZAJE[z.zabudowa];
   const h = z.zalozenia?.wysokoscKondygnacji ?? rodzaj.wysokoscKondygnacji;
   const wielorodzinna = z.zabudowa === 'wielorodzinna';
   const parametry: Parametr[] = [];
-  const uwagi: string[] = [];
+  const uwagi: string[] = [...(z.uwagi ?? [])];
   const dodaj = (nazwa: string, wartosc: number, tekst: string, pochodzenie: Pochodzenie) => {
     parametry.push({ nazwa, wartosc, tekst, pochodzenie });
     return wartosc;
@@ -264,6 +313,7 @@ function rozstrzygnij(z: ZapytanieChlonnosci) {
     miejscNa100m2Uslug,
     minDzialka: u.minDzialka ?? 0,
     maksDomow: z.zalozenia?.ileDomow ?? Infinity,
+    stoi: z.stan?.zostaje,
   };
   const program: Program = {
     zabudowa: z.zabudowa,
@@ -317,13 +367,15 @@ function waskaOs(z: ZapytanieChlonnosci): number | undefined {
   const k = ksztalt(z.dzialka.obrys);
   return k.kwadrat16 ? undefined : k.kat;
 }
-const warunkiObszaru = (z: ZapytanieChlonnosci, n: number, maks = false): WarunkiObszaru => ({
+const warunkiObszaru = (z: Zapytanie, n: number, maks = false): WarunkiObszaru => ({
   kondygnacje: n,
   wielorodzinny: z.zabudowa === 'wielorodzinna',
   liniaZabudowy: z.ustalenia.liniaZabudowy,
+  przedLinia: z.przedLinia,
   przyDrodze: maks,
   waska: waskaOs(z),
   wGranicy: z.ustalenia.wGranicy,
+  sciany: z.sciany,
   // Hala ponad 1000 m² trzyma 30 m od cudzych domów (§ 11 ust. 9), a od innych budynków 15 m (§ 283, PM do 4000 MJ/m²).
   ...(z.zabudowa === 'magazynowa' ? { odBudynkow: { mieszkalne: WT.HALA.odMieszkan, inne: WT.HALA.odInnych } } : {}),
 });
@@ -362,13 +414,14 @@ function zAleja(o: Obszar, kat: number, strona: number): Obszar {
 }
 
 /** Wszystkie sensowne układy dla danej liczby kondygnacji, zanim zadziałają limity planu. */
-function generujUklady(z: ZapytanieChlonnosci, n: number, wysokosc: number, maks = false): Uklad[] {
+function generujUklady(z: Zapytanie, n: number, wysokosc: number, maks = false): Uklad[] {
   const u = z.ustalenia;
   const wielorodzinny = z.zabudowa === 'wielorodzinna';
   const warunki = warunkiObszaru(z, n, maks);
   const pelny = obszarZabudowy(z.dzialka, warunki, z.otoczenie);
   const minimum = u.wGranicy?.length ? MIN_PLOMBA : RODZAJE.wielorodzinna.minDlugosc;
-  if (pole(pelny) < (u.wGranicy?.length ? 25 : 60)) return [];
+  const plomby = RODZAJE[z.zabudowa].ciagly && !RODZAJE[z.zabudowa].plac ? ukladyPlombowe(z, warunki) : [];
+  if (pole(pelny) < (u.wGranicy?.length ? 25 : 60)) return plomby;
 
   const srodm = u.srodmiejska ? 0.5 : 1;
   const wymagana = Math.min(WT.PRZESLANIANIE.maksOdleglosc, wysokosc - OKNO_PARTERU) * srodm;
@@ -394,7 +447,7 @@ function generujUklady(z: ZapytanieChlonnosci, n: number, wysokosc: number, maks
       ? katy.map((os) => obszarZabudowy(z.dzialka, { ...warunki, slepa: { os } }, z.otoczenie))
       : undefined;
 
-  const wynik: Uklad[] = [];
+  const wynik: Uklad[] = [...plomby];
   interface Typ {
     glebokosc: number;
     odstep: number;
@@ -498,6 +551,50 @@ function generujUklady(z: ZapytanieChlonnosci, n: number, wysokosc: number, maks
   return wynik;
 }
 
+/** Budynki dostawione do ścian sąsiadów stojących w granicy: plomby i zabudowa pierzei. */
+function ukladyPlombowe(z: Zapytanie, warunki: WarunkiObszaru): Uklad[] {
+  const { trakty, waskie } = RODZAJE[z.zabudowa];
+  return zestawyScian(z.sciany ?? []).flatMap((zestaw) => {
+    const [a] = zestaw as [ScianaWGranicy];
+    const kat = a.kat + Math.PI / 2;
+    // W pierzei budynek staje w linii sąsiadów, przy samej ulicy, chyba że plan wyznacza linię zabudowy.
+    const obszar = pasyScian(zestaw).reduce(
+      (o, pas) => przeciecie(o, pas),
+      obszarZabudowy(z.dzialka, { ...warunki, przylega: zestaw, przyDrodze: true, slepa: { os: kat } }, z.otoczenie),
+    );
+    if (pole(obszar) < 60) return [];
+    const q = ramkaObszaru(obrocObszar(obszar, -kat));
+    const pas = Math.floor((q.maxY - q.minY - 0.02) * 10) / 10;
+    const glebokosci = new Set([...waskie, ...trakty, Math.min(pas, 15)].filter((g) => g <= pas && g >= 9));
+    return [...glebokosci].flatMap((glebokosc) =>
+      [0.01, (pas - glebokosc) / 2, pas - glebokosc].flatMap((przesuniecie) =>
+        ([0, 1] as const).flatMap((kotwica): Uklad[] => {
+          const [s] = paski(obszar, {
+            kat,
+            glebokosc,
+            odstep: 1000,
+            odstepSzczytow: 1000,
+            minDlugosc: MIN_PLOMBA,
+            maxDlugosc: 66,
+            przesuniecie: Math.max(0.01, przesuniecie),
+            kotwica,
+          });
+          if (!s) return [];
+          // Skrócony budynek musi dalej przylegać, więc na miejscu zostaje koniec przy sąsiedzie.
+          const krotszy = skroc([s], 0.8, MIN_PLOMBA)[0];
+          const stoi = (x: Skrzydlo) => zestaw.every((w) => przylega(rzutSkrzydla(x), w));
+          if (!stoi(s)) return [];
+          return krotszy && stoi(krotszy)
+            ? [{ skrzydla: [s], ostrozny: false }]
+            : kotwica === 0
+              ? [{ skrzydla: [{ ...s, min: s.dlugosc }], ostrozny: false }]
+              : [];
+        }),
+      ),
+    );
+  });
+}
+
 interface Kandydat {
   uklad: Skrzydlo[];
   ostrozny: boolean;
@@ -554,7 +651,7 @@ const wartoscSzybka = (k: Kandydat) =>
     : 1);
 
 interface Kontekst {
-  z: ZapytanieChlonnosci;
+  z: Zapytanie;
   limity: Limity;
   program: Program;
   slonce: PozycjaSlonca[];
@@ -626,6 +723,7 @@ function dopracuj(k: Kandydat, x: Kontekst, nazwa: string, dokladnie = false, be
       dzialka: z.dzialka,
       zabudowa: pr.zabudowa,
       bryly,
+      stoja: z.stoja,
       kat: stan.skrzydla[0]?.kat ?? 0,
       otoczenie: z.otoczenie,
       parkowanie: k.parkowanie,
@@ -706,6 +804,9 @@ function dopracuj(k: Kandydat, x: Kontekst, nazwa: string, dokladnie = false, be
 
   const slonce = zbadajSlonce(bryly, z.otoczenie.budynki, x.slonce, !!z.ustalenia.srodmiejska);
   const p = stan.powierzchnie;
+  const stoi = l.stoi ?? { zabudowa: 0, calkowita: 0 };
+  const intensywnosc = (p.calkowita + stoi.calkowita) / A;
+  const udzialZabudowy = (p.zabudowy + stoi.zabudowa) / A;
   const podziemne = RODZAJE[pr.zabudowa].garaz && k.parkowanie === 'podziemne' ? stan.miejsca : 0;
   const w: Wariant = {
     id: '',
@@ -721,9 +822,9 @@ function dopracuj(k: Kandydat, x: Kontekst, nazwa: string, dokladnie = false, be
     },
     bilans: teren.bilans,
     zielen,
-    intensywnosc: p.calkowita / A,
-    udzialZabudowy: p.zabudowy / A,
-    ogranicza: ogranicza ?? coOgranicza(p.calkowita / A / l.intensywnosc, p.zabudowy / A / l.zabudowa, stan, l),
+    intensywnosc,
+    udzialZabudowy,
+    ogranicza: ogranicza ?? coOgranicza(intensywnosc / l.intensywnosc, udzialZabudowy / l.zabudowa, stan, l),
     teren: teren.teren,
     slonce,
     kontrole: [],
@@ -816,18 +917,20 @@ function kontrole(w: Wariant, x: Kontekst, braki: string[], s: ReturnType<typeof
   const dodaj = (nazwa: string, ok: boolean | 'uwaga', opis: string, podstawa: string) =>
     k.push({ nazwa, status: ok === 'uwaga' ? 'uwaga' : ok ? 'spełnione' : 'niespełnione', opis, podstawa });
 
+  const zTego = (m2: number, tekst: (v: number) => string) =>
+    m2 > 0 ? ` (z tego ${tekst(m2 / l.powierzchniaDzialki)} to, co już stoi)` : '';
   if (l.intensywnosc < Infinity)
     dodaj(
       'Intensywność',
       w.intensywnosc <= l.intensywnosc + 0.005,
-      `${pl(w.intensywnosc, 2)} z ${pl(l.intensywnosc, 2)}`,
+      `${pl(w.intensywnosc, 2)} z ${pl(l.intensywnosc, 2)}${zTego(l.stoi?.calkowita ?? 0, (v) => pl(v, 2))}`,
       'plan',
     );
   if (l.zabudowa < Infinity)
     dodaj(
       'Powierzchnia zabudowy',
       w.udzialZabudowy <= l.zabudowa + 0.002,
-      `${proc(w.udzialZabudowy)} z ${proc(l.zabudowa)}`,
+      `${proc(w.udzialZabudowy)} z ${proc(l.zabudowa)}${zTego(l.stoi?.zabudowa ?? 0, proc)}`,
       'plan',
     );
   dodaj(
@@ -839,12 +942,16 @@ function kontrole(w: Wariant, x: Kontekst, braki: string[], s: ReturnType<typeof
   dodaj('Wysokość', h <= l.wysokosc + 0.01, `${pl(h, 1)} m, ${n} kond.`, 'plan');
 
   const obrysy: Obszar = w.bryly.map((b) => b.rzut);
+  /** Ściany sąsiadów, do których przylega któryś budynek. */
+  const styki = (z.sciany ?? []).filter((s) => obrysy.some((r) => przylega(r, s)));
   let najgorszy = { zapas: Infinity, bok: '', jest: 0, ma: 0 };
   for (const b of z.dzialka.boki) {
     const warunki = warunkiObszaru(z, n, x.program.maks);
     const zOknami = odsuniecie(b, warunki).metry;
     const bez = x.program.maks || warunki.wGranicy?.length ? odsuniecie(b, { ...warunki, slepa: true }).metry : zOknami;
     for (const q of w.bryly) {
+      // Budynek przylegający do ściany sąsiada stoi w samej granicy: odległość od tego boku go nie dotyczy.
+      if (styki.some((s) => s.bok === b.id && przylega(q.rzut, s))) continue;
       for (const [i, p] of q.rzut.entries()) {
         const k = q.rzut[(i + 1) % q.rzut.length] as Punkt;
         // Mniejsza odległość należy się tylko szczytom bez okien i ścianom, które nie są zwrócone w stronę tego boku.
@@ -854,19 +961,54 @@ function kontrole(w: Wariant, x: Kontekst, braki: string[], s: ReturnType<typeof
       }
     }
   }
+  if (styki.length)
+    dodaj(
+      'Ściana przy ścianie sąsiada',
+      'uwaga',
+      `budynek przylega do ściany stojącej w granicy (bok ${[...new Set(styki.map((s) => s.bok))].join(' i ')}); wolno, gdy na całej długości ma za sobą ścianę sąsiada, sam ma tu ścianę przeciwpożarową bez okien, a wysokość zgadza się z planem`,
+      WT.PODSTAWY.przySasiedzie,
+    );
   dodaj(
     'Odległość od granic',
     najgorszy.zapas > -0.02,
     `najbliżej bok ${najgorszy.bok}: ${pl(najgorszy.jest, 1)} m (min. ${pl(najgorszy.ma, 1)} m)`,
     WT.PODSTAWY.granica,
   );
+  if (z.przedLinia) {
+    const przed = pole(przeciecie(obrysy, z.przedLinia));
+    dodaj(
+      'Linia zabudowy',
+      przed < 0.3,
+      przed < 0.3
+        ? `budynki nie przekraczają linii z rysunku planu${z.ustalenia.strefa?.linie.some((q) => q.obowiazujaca) ? '; linia obowiązująca wymaga ściany dokładnie na niej' : ''}`
+        : `${pl(przed, 1)} m² budynku wychodzi przed linię z rysunku planu`,
+      'plan',
+    );
+  }
   const hala = z.zabudowa === 'magazynowa';
   if (z.otoczenie.budynki.length) {
     const od = (b: typeof z.otoczenie.budynki) =>
       Math.min(Infinity, ...b.map((q) => odlegloscObszarow(obrysy, q.rzut)));
     const ma = hala ? WT.HALA.odInnych : WT.POZAR.miedzyBudynkami;
-    const d = od(z.otoczenie.budynki);
-    dodaj('Odległość pożarowa od sąsiadów', d >= ma - 0.02, `${pl(d, 1)} m (min. ${ma} m)`, WT.PODSTAWY.pozar);
+    const wGranicy = (q: BudynekSasiada) => !hala && !!z.sciany?.some((s) => s.sasiad === q);
+    const wolne = z.otoczenie.budynki.filter((q) => !wGranicy(q));
+    const przyGranicy = z.otoczenie.budynki.filter((q) => wGranicy(q) && !styki.some((s) => s.sasiad === q));
+    const odGranicznych = od(przyGranicy);
+    if (odGranicznych < WT.POZAR.miedzyBudynkami)
+      dodaj(
+        'Odległość pożarowa od budynku w granicy',
+        odGranicznych >= WT.POZAR.odStojacegoWGranicy - 0.02,
+        `${pl(odGranicznych, 1)} m od budynku, który stoi w granicy ścianą przeciwpożarową (min. ${WT.POZAR.odStojacegoWGranicy} m)`,
+        WT.PODSTAWY.pozar,
+      );
+    const d = od(wolne);
+    if (d < Infinity)
+      dodaj(
+        z.stoja ? 'Odległość pożarowa od innych budynków' : 'Odległość pożarowa od sąsiadów',
+        d >= ma - 0.02,
+        `${pl(d, 1)} m (min. ${ma} m)`,
+        WT.PODSTAWY.pozar,
+      );
     const domy = od(z.otoczenie.budynki.filter((q) => q.mieszkalny));
     if (hala && domy < Infinity)
       dodaj(
@@ -1038,7 +1180,26 @@ const SZACOWANE_WYSOKOSCI =
 /** Odsunięcie od drogi próbowane, gdy przy zwykłych 5 m nic się nie mieści [m]. */
 const BLIZEJ_DROGI = 2;
 
-export function policzChlonnosc(z: ZapytanieChlonnosci): Chlonnosc {
+export function policzChlonnosc(zapytanie: ZapytanieChlonnosci): Chlonnosc {
+  const z = przygotuj(zapytanie);
+  const wynik = dobierz(z);
+  const stan = z.stan;
+  const los = stan && drugiScenariusz(stan);
+  if (los) {
+    // Obok „co da się dobudować” zawsze pada pytanie „a gdyby to rozebrać”, i odwrotnie, więc liczymy od razu oba.
+    const inaczej = { ...zapytanie.zalozenia, istniejace: los, maksymalny: false };
+    const [naj] = dobierz(przygotuj({ ...zapytanie, zalozenia: inaczej })).warianty;
+    stan.drugi = {
+      los,
+      uzytkowa: naj ? uzytkowa(naj.powierzchnie) : 0,
+      mieszkania: naj?.mieszkania ?? 0,
+      kondygnacje: naj?.bryly[0]?.kondygnacje ?? 0,
+    };
+  }
+  return { ...wynik, istniejace: stan, przedLinia: z.przedLinia };
+}
+
+function dobierz(z: Zapytanie): Chlonnosc {
   const { powody, ...w } = policz(z);
   // Sam wariant maksymalny nie wystarcza: to skrajność, a pytanie brzmi, co da się tu zbudować normalnie.
   const zwykle = (c: Chlonnosc) => c.warianty.some((v) => v.id !== 'MAKS');
@@ -1061,7 +1222,20 @@ export function policzChlonnosc(z: ZapytanieChlonnosci): Chlonnosc {
   if (w.warianty.length) return w;
   // Gdy nie ma czego rysować, najpierw powód, a uwaga o cieniu sąsiadów traci sens.
   const reszta = w.uwagi.filter((u) => u !== SZACOWANE_WYSOKOSCI);
-  return { ...w, uwagi: [dlaczegoNic(z, powody), ...coSieZmiesci(z), ...reszta] };
+  const brak = wykorzystane(z);
+  return { ...w, uwagi: brak ? [brak, ...reszta] : [dlaczegoNic(z, powody), ...coSieZmiesci(z), ...reszta] };
+}
+
+/** Budynek, który zostaje, zużył już cały limit: nic się nie dobuduje niezależnie od miejsca na działce. */
+function wykorzystane(z: Zapytanie): string | undefined {
+  const { zabudowa, calkowita } = z.stan?.zostaje ?? { zabudowa: 0, calkowita: 0 };
+  const { intensywnosc = Infinity, zabudowa: maks = Infinity } = z.ustalenia;
+  const A = z.dzialka.powierzchnia;
+  if (calkowita / A >= intensywnosc * 0.97)
+    return `Nic nie dobudujesz: to, co stoi, ma intensywność ok. ${pl(calkowita / A, 2)}, a plan pozwala na ${pl(intensywnosc, 2)}.`;
+  if (zabudowa / A >= maks * 0.97)
+    return `Nic nie dobudujesz: to, co stoi, zajmuje ${proc(zabudowa / A)} działki, a plan pozwala na ${proc(maks)}.`;
+  return undefined;
 }
 
 /** Szerokość najszerszego miejsca [m]: dwa razy tyle, o ile da się je zwęzić z każdej strony. */
@@ -1076,9 +1250,11 @@ function najszerzej(o: Obszar): number {
 }
 
 /** Jedno zdanie z liczbami, dlaczego na działce nic nie stanie. */
-function dlaczegoNic(z: ZapytanieChlonnosci, powody: Set<string>): string {
+function dlaczegoNic(z: Zapytanie, powody: Set<string>): string {
   const rodzaj = RODZAJE[z.zabudowa];
-  const nic = 'Na tej działce nie mieści się żaden budynek tego typu';
+  const nic = z.stoja
+    ? 'Obok tego, co stoi, nie mieści się żaden nowy budynek tego typu'
+    : 'Na tej działce nie mieści się żaden budynek tego typu';
   if (powody.size)
     return `${nic}: ściany by się zmieściły, ale ${[...powody].map((p) => CZEGO_BRAKUJE[p]).join(' i ')}.`;
   const miejsce = najszerzej(obszarZabudowy(z.dzialka, warunkiObszaru(z, 1), z.otoczenie));
@@ -1100,7 +1276,7 @@ const CZEGO_BRAKUJE: Record<string, string> = {
 };
 
 /** Zamiast „sprawdź inny rodzaj zabudowy” sprawdzamy go sami, przy tych samych limitach. */
-function coSieZmiesci(z: ZapytanieChlonnosci): string[] {
+function coSieZmiesci(z: Zapytanie): string[] {
   if (z.dzialka.powierzchnia > 10_000) return [];
   const { mieszkalny } = RODZAJE[z.zabudowa];
   const inne = (Object.keys(RODZAJE) as Zabudowa[]).filter(
@@ -1115,12 +1291,14 @@ function coSieZmiesci(z: ZapytanieChlonnosci): string[] {
   return [
     mieszczaSie.length
       ? `Przy tych samych limitach zmieści się: ${mieszczaSie.join(', ')}. Sprawdź, czy plan to dopuszcza.`
-      : 'Inne rodzaje zabudowy z tej grupy też się nie mieszczą. Zostaje połączenie z sąsiednią działką.',
+      : z.stoja
+        ? 'Inne rodzaje zabudowy z tej grupy też się nie mieszczą.'
+        : 'Inne rodzaje zabudowy z tej grupy też się nie mieszczą. Zostaje połączenie z sąsiednią działką.',
   ];
 }
 
 /** Wynik i to, czego zabrakło układom, które odpadły dopiero na rysunku. */
-function policz(z: ZapytanieChlonnosci): Chlonnosc & { powody: Set<string> } {
+function policz(z: Zapytanie): Chlonnosc & { powody: Set<string> } {
   const { limity, program, parametry, uwagi } = rozstrzygnij(z);
   const wielorodzinna = z.zabudowa === 'wielorodzinna';
   const zbieznosc = zbieznoscPuwg(z.dlugosc, z.szerokosc);

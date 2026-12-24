@@ -1,3 +1,4 @@
+import type { LosBudynkow } from './engine/istniejace.js';
 import type { Ustalenia, Zabudowa } from './engine/typy.js';
 import type { ParametryChlonnosci } from './licz.js';
 
@@ -20,6 +21,9 @@ export interface Parametry {
   min_dzialka?: number;
   droga_od_boku?: string;
   w_granicy?: string;
+  /** Teren planu, gdy działka leży w kilku albo urząd nie podaje symbolu. */
+  symbol?: string;
+  istniejace?: LosBudynkow;
 }
 
 /** „A, c” → ['A', 'C']. */
@@ -54,6 +58,7 @@ export const naChlonnosc = (p: Parametry, u: Ustalenia = ustalenia(p)): Parametr
     parterUslugowy: p.parter_uslugowy,
     ...(p.srednie_mieszkanie ? { srednieMieszkanie: p.srednie_mieszkanie } : {}),
     ...(p.ile_domow ? { ileDomow: p.ile_domow } : {}),
+    ...(p.istniejace ? { istniejace: p.istniejace } : {}),
   },
   drogaOdBoku: litery(p.droga_od_boku),
 });

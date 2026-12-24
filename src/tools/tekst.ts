@@ -2,9 +2,11 @@ import type { Analiza, Teren } from '../analiza.js';
 import type { ProjektZDxf } from '../cad/projekt.js';
 import type { OdczytanyLimit, OdczytLimitow } from '../data/limity.js';
 import type { PlanOgolny, StanPlanistyczny, StrefaPog } from '../data/plany.js';
+import { niebudowlany } from '../data/symbole.js';
 import type { Transakcja } from '../data/transakcje.js';
 import { POZA_ZASIEGIEM, type Zagrozenie } from '../data/zagrozenia.js';
 import type { PrzedzialCeny } from '../engine/cena.js';
+import { ocenIstniejace, type StanIstniejacy, type StojacyBudynek } from '../engine/istniejace.js';
 import { uzytkowa } from '../engine/pum.js';
 import { czyDomy, RODZAJE } from '../engine/rodzaje.js';
 import type { Wariant, Zabudowa } from '../engine/typy.js';
@@ -51,8 +53,60 @@ export function opisDzialki(t: Teren): string {
       ]
         .filter(Boolean)
         .join('; '),
+    stoiNaDzialce(t),
     dojazd(t),
     wolneObok(t),
+  );
+}
+
+const jedenBudynek = (b: StojacyBudynek): string =>
+  [
+    `${b.opis}${b.zabytek ? ' (ZABYTEK na mapie topograficznej)' : ''}, ${pl(b.zabudowa)} m² zabudowy`,
+    b.kondygnacje !== undefined
+      ? `${b.kondygnacje} kond. nadziemne${b.podziemne ? ` i ${b.podziemne} podziemna` : ''}`
+      : 'liczba kondygnacji nieznana',
+    b.calkowita !== undefined && `ok. ${pl(b.calkowita)} m² powierzchni całkowitej`,
+    b.uzytkowa !== undefined && `z tego ok. ${pl(b.uzytkowa)} m² mieszkalnej (szacunek)`,
+    b.czesciowo && 'stoi też na sąsiedniej działce',
+  ]
+    .filter(Boolean)
+    .join(', ');
+
+/** Co już stoi. Bez tego koncepcja wyglądałaby jak plan pustego pola. */
+function stoiNaDzialce(t: Teren): string {
+  if (!t.osm) return 'Zabudowa działki: nie udało się sprawdzić, co na niej stoi.';
+  const s = ocenIstniejace(t.osm.naDzialce, t.dzialka);
+  if (!s) return 'Zabudowa działki: w ewidencji i na mapie nie widać na niej budynków.';
+  const intensywnosc = s.niepelne ? '' : `, intensywność ok. ${pl(s.calkowita / t.dzialka.powierzchnia, 2)}`;
+  return `NA DZIAŁCE STOI: ${s.budynki.slice(0, 8).map(jedenBudynek).join('; ')}${s.budynki.length > 8 ? ` i ${s.budynki.length - 8} mniejszych` : ''}. Razem ${proc(s.zabudowa / t.dzialka.powierzchnia)} działki${intensywnosc}.`;
+}
+
+/** To, co stoi, wobec wyniku: czy zostaje, ile zabiera z limitów i co dałaby rozbiórka. */
+function opisIstniejacych(s: StanIstniejacy | undefined, a: Analiza): string | false {
+  if (!s) return false;
+  const A = a.wynik.dzialka.powierzchnia;
+  const [zostaja, znikaja] = [s.budynki.filter((b) => b.zostaje), s.budynki.filter((b) => !b.zostaje)];
+  const nowy = a.wynik.warianty[0];
+  const nazwy = (l: StojacyBudynek[]) =>
+    l
+      .slice(0, 4)
+      .map((b) => `${b.opis} ${pl(b.zabudowa)} m²`)
+      .join(', ') + (l.length > 4 ? ` i ${l.length - 4} innych` : '');
+  const r = s.drugi;
+  const dzis = s.uzytkowa ? `, a dziś stoi ok. ${pl(s.uzytkowa)} m² mieszkalnej` : '';
+  return linie(
+    zostaja.length > 0 &&
+      `Zostaje: ${nazwy(zostaja)}. Zabiera ${proc(s.zostaje.zabudowa / A)} działki i intensywność ${pl(s.zostaje.calkowita / A, 2)}${s.niepelne ? ' (co najmniej, bo nie znamy wszystkich kondygnacji)' : ''}; poniżej to, co da się dobudować obok.`,
+    znikaja.length > 0 &&
+      `Koncepcja zakłada rozbiórkę: ${nazwy(znikaja)}.${s.uzytkowa && nowy ? ` Dziś stoi ok. ${pl(s.uzytkowa)} m² powierzchni mieszkalnej, więc różnica to ok. ${pl(uzytkowa(nowy.powierzchnie) - s.uzytkowa)} m².` : ''}${znikaja.some((b) => b.zabytek) ? ' UWAGA: wśród nich jest budynek oznaczony jako zabytek, na rozbiórkę potrzebna zgoda konserwatora.' : ''}`,
+    r?.los === 'rozbiorka' &&
+      (r.uzytkowa
+        ? `Po rozbiórce zmieściłoby się ok. ${pl(r.uzytkowa)} m² powierzchni użytkowej (${r.kondygnacje} kond.)${dzis}${s.uzytkowa > r.uzytkowa ? ', więc rozbiórka się nie opłaca' : ''}. Szczegóły: parametr istniejace: rozbiorka.`
+        : `Po rozbiórce przy dzisiejszych odległościach nie zmieściłby się nowy budynek tego typu${dzis}.`),
+    r?.los === 'zostaja' &&
+      (r.uzytkowa
+        ? `Gdyby został, obok zmieściłoby się jeszcze ok. ${pl(r.uzytkowa)} m² powierzchni użytkowej. Szczegóły: parametr istniejace: zostaja.`
+        : 'Gdyby został, obok nic już się nie zmieści.'),
   );
 }
 
@@ -89,23 +143,11 @@ const BRAK_PLANU =
 export const ODCZYTAJ_RYSUNEK =
   'Poniżej rysunek planu, działka w czerwonym obrysie, północ u góry. Odczytaj z niego: czy plan obejmuje działkę, symbol terenu (jeśli przez działkę biegnie granica, oba symbole i udział każdego), linie zabudowy i strefy. Nie widać wyraźnie? Napisz to wprost i skieruj po wypis i wyrys do gminy. Nie zgaduj i nie pisz, że planu nie ma.';
 
-/** Tereny, na których plan na ogół nie pozwala stawiać budynków. Od tego zależy, czy w ogóle warto liczyć PUM. */
-const NIEBUDOWLANE: [RegExp, string][] = [
-  [/^KDW/, 'droga wewnętrzna'],
-  [/^(KD|KX|KP|KS|KR|KK|TK|CP)/, 'droga, ciąg pieszy, parking albo kolej'],
-  [/^ZL/, 'las'],
-  [/^ZC/, 'cmentarz'],
-  [/^ZD/, 'ogrody działkowe'],
-  [/^(ZP|ZN|ZE|ZI|ZW|Z$)/, 'zieleń'],
-  [/^WS/, 'wody'],
-  [/^R(N|Z)?$/, 'rola albo łąka'],
-];
 export function ostrzezenieTerenu(symbol: string | undefined): string | false {
-  const s = (symbol ?? '').replace(/[^A-Za-z]/g, '').toUpperCase();
-  const t = NIEBUDOWLANE.find(([r]) => r.test(s));
+  const co = niebudowlany(symbol);
   return (
-    !!t &&
-    `UWAGA: symbol ${symbol} oznacza zwykle: ${t[1]}. Na takim terenie plan na ogół nie pozwala postawić budynku, więc najpierw sprawdź uchwałę, a dopiero potem licz PUM.`
+    !!co &&
+    `UWAGA: symbol ${symbol} oznacza zwykle: ${co}. Na takim terenie plan na ogół nie pozwala postawić budynku, więc najpierw sprawdź uchwałę, a dopiero potem licz PUM.`
   );
 }
 
@@ -143,6 +185,17 @@ export function gdzieUchwala(p: StanPlanistyczny, t: Teren): string {
   return `Linku do uchwały nie ma. Poszukaj jej w internecie (BIP albo dziennik urzędowy województwa; gmina ${t.ewid[0]?.gmina ?? ''}, „${co.slice(0, 140)}”) i podaj adres do czytaj_uchwale. Nie znajdziesz? Poproś o wgranie pliku uchwały albo wypisu z planu do rozmowy i odczytaj limity z niego.`;
 }
 
+/** W jakich terenach planu leży działka. Przy dokładnych granicach widać też, ile jej zabiera np. poszerzenie ulicy. */
+function opisTerenow({ mpzp }: StanPlanistyczny): string {
+  const t = (mpzp.tereny ?? []).filter((x) => x.udzial > 0.01);
+  const nazwa = (x: (typeof t)[number]) => (x.nazwa ? ` ${x.nazwa.charAt(0).toLowerCase()}${x.nazwa.slice(1)}` : '');
+  const linie = mpzp.linie?.length ? ' Linie zabudowy z rysunku planu program uwzględnia sam.' : '';
+  if (t.length === 1 && t[0]) return `Teren ${t[0].symbol}${nazwa(t[0])} (cała działka).${linie}`;
+  if (t.length > 1)
+    return `Działka leży w kilku terenach planu: ${t.map((x) => `${x.symbol}${nazwa(x)} ${proc(x.udzial)}`).join('; ')}. Do obliczeń program bierze ${mpzp.symbol}; inny wskaż parametrem symbol.${linie}`;
+  return mpzp.symbol ? `Teren ${mpzp.symbol}.` : 'Symbolu terenu urząd nie podaje.';
+}
+
 /** Co dziś wolno na działce i jaka jest droga do pozwolenia. */
 export function opisPlanu(p: StanPlanistyczny): string {
   const obow = p.mpzp.akty.filter((a) => a.obowiazuje);
@@ -158,7 +211,7 @@ export function opisPlanu(p: StanPlanistyczny): string {
         p.mpzp.dowod === 'rysunek'
           ? 'Plan miejscowy: jest. Na działce leży rysunek planu, ale gmina nie podała do krajowych usług jego tytułu ani uchwały. Potwierdź w gminie, który plan obowiązuje.'
           : `Plan miejscowy: obowiązuje${p.mpzp.dowod === 'gmina' ? ' (według serwisu gminy)' : ''}.${akty}`,
-        p.mpzp.symbol ? `Teren ${p.mpzp.symbol}.` : 'Symbolu terenu urząd nie podaje.',
+        opisTerenow(p),
         'Droga: pozwolenie na budowę zgodne z planem, bez decyzji WZ.',
       );
       break;
@@ -281,6 +334,7 @@ export function opisChlonnosci(a: Analiza): string {
   const powiedziane = new Set<string>();
   return linie(
     `Chłonność, zabudowa ${c.zabudowa}, teren ${pl(c.dzialka.powierzchnia)} m² [analiza ${a.id}]`,
+    opisIstniejacych(c.istniejace, a),
     `Limity: ${c.parametry.map((p) => `${p.nazwa.toLowerCase()} ${p.tekst}${p.pochodzenie === 'założenie' ? ' [założenie]' : ''}`).join('; ')}${a.zrodloLimitow ? ` (źródło: ${a.zrodloLimitow})` : ''}`,
     ...c.warianty.map((w) => opisWariantu(w, c.zabudowa, powiedziane)),
     c.dzwignie.length > 0 &&

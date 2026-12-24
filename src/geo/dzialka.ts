@@ -16,8 +16,11 @@ import {
   zmiesciKwadrat,
 } from './geometria.js';
 
-/** Co leży po drugiej stronie boku działki. Od tego zależą odległości. */
-export type Sasiedztwo = 'droga' | 'zabudowana' | 'niezabudowana' | 'las' | 'kolej' | 'woda' | 'nieznane';
+/**
+ * Co leży po drugiej stronie boku działki. Od tego zależą odległości. „teren” to inny teren planu na tej samej
+ * działce: linia rozgraniczająca, a nie granica nieruchomości.
+ */
+export type Sasiedztwo = 'droga' | 'zabudowana' | 'niezabudowana' | 'las' | 'kolej' | 'woda' | 'teren' | 'nieznane';
 
 export interface Bok {
   /** Litera używana na rysunku i w rozmowie: A, B, C… */

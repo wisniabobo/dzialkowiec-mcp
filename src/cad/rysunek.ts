@@ -30,6 +30,9 @@ export const WARSTWY: Warstwa[] = [
   { nazwa: 'BUDYNKI', kolor: 5, opis: 'budynki' },
   { nazwa: 'KONDYGNACJE', kolor: 8, opis: 'kondygnacje', ukryta: true },
   { nazwa: 'WYMIARY', kolor: 1, opis: 'wymiary' },
+  { nazwa: 'LINIE_ZABUDOWY', kolor: 1, opis: 'linie zabudowy z planu' },
+  { nazwa: 'ISTNIEJACE', kolor: 8, opis: 'budynki, które zostają' },
+  { nazwa: 'DO_ROZBIORKI', kolor: 33, opis: 'budynki do rozbiórki' },
   { nazwa: 'SASIEDZI', kolor: 9, opis: 'budynki sąsiadów' },
   { nazwa: 'DROGI', kolor: 252, opis: 'drogi' },
   { nazwa: 'JEZDNIE', kolor: 253, opis: 'jezdnie' },
@@ -60,8 +63,15 @@ export function rysunekZeSceny(s: Scena, numer = 0): RysunekCad {
   const tekst = (p: XY, t: string, h: number, warstwa = 'OPISY') => e.push({ t: 'tekst', w: warstwa, p, s: t, h });
 
   linie('DZIALKA', s.obrys);
+  linie('DZIALKA', s.cala, { kreska: true });
   linie('GRANICA_ZABUDOWY', s.obszar, { kreska: true });
-  for (const b of s.sasiedzi) linia('SASIEDZI', b.r, { h: b.h });
+  linie('LINIE_ZABUDOWY', s.linie, { zamknieta: false });
+  linie(
+    'DO_ROZBIORKI',
+    s.stoi?.map((b) => b.r),
+    { kreska: true },
+  );
+  for (const b of s.sasiedzi) linia(b.w ? 'ISTNIEJACE' : 'SASIEDZI', b.r, { h: b.h });
   for (const d of s.drogi) linia('DROGI', d.l, { zamknieta: false });
   if (w) {
     for (const b of w.bryly) {

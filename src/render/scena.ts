@@ -64,13 +64,18 @@ export interface Scena {
   obrys: Linia[];
   boki: { id: string; m: number; p: XY; n: XY; droga: boolean }[];
   obszar: Linia[];
-  sasiedzi: { r: Linia; h: number }[];
+  /** Budynki dookoła; `w` oznacza budynek, który stoi na działce i zostaje. */
+  sasiedzi: { r: Linia; h: number; w?: 1 }[];
+  /** Linie zabudowy z rysunku planu. */
+  linie?: Linia[];
+  /** Obrys całej działki, gdy koncepcja obejmuje tylko jej część w jednym terenie planu. */
+  cala?: Linia[];
   drogi: { l: Linia; n: string }[];
   parametry: { nazwa: string; tekst: string; zrodlo: string }[];
   dzwignie: { zmiana: string; pum: number }[];
   uwagi: string[];
   warianty: ScenaWariantu[];
-  /** Budynek, który naprawdę stoi na działce; tylko w przykładach porównawczych. */
+  /** Budynki stojące dziś w miejscu koncepcji: do rozbiórki albo, w przykładach, do porównania. */
   stoi?: { r: Linia; n: number; h: number }[];
   zastrzezenie: string;
   /** Zmierzona dokładność modelu, jednym zdaniem. */
@@ -150,9 +155,13 @@ export interface OpisSceny {
   szerokosc: number;
   dlugosc: number;
   otoczenie?: Otoczenie;
+  linie?: Punkt[][];
+  cala?: Obszar;
 }
 
 export function scenaWyniku(c: Chlonnosc, o: OpisSceny, podpis = zastrzezenie()): Scena {
+  const zastane = c.istniejace?.budynki ?? [];
+  const znikaja = zastane.filter((b) => !b.zostaje);
   return {
     wersja: 1,
     analiza: o.analiza,
@@ -182,7 +191,21 @@ export function scenaWyniku(c: Chlonnosc, o: OpisSceny, podpis = zastrzezenie())
         };
       }),
     obszar: obszar(c.obszarZabudowy),
-    sasiedzi: (o.otoczenie?.budynki ?? []).flatMap((b) => b.rzut.map((r) => ({ r: pierscien(r), h: z(b.wysokosc) }))),
+    sasiedzi: [
+      ...(o.otoczenie?.budynki ?? []).flatMap((b) => b.rzut.map((r) => ({ r: pierscien(r), h: z(b.wysokosc) }))),
+      ...zastane
+        .filter((b) => b.zostaje)
+        .flatMap((b) => b.rzut.map((r) => ({ r: pierscien(r), h: z(b.wysokosc), w: 1 as const }))),
+    ],
+    ...(znikaja.length
+      ? {
+          stoi: znikaja.flatMap((b) =>
+            b.rzut.map((r) => ({ r: pierscien(r), n: b.kondygnacje ?? 1, h: z(b.wysokosc) })),
+          ),
+        }
+      : {}),
+    ...(o.linie?.length ? { linie: o.linie.map((l) => l.map(xy)) } : {}),
+    ...(o.cala ? { cala: obszar(o.cala) } : {}),
     drogi: (o.otoczenie?.drogi ?? []).map((d) => ({ l: d.linia.map(xy), n: d.nazwa })),
     parametry: c.parametry.map((p) => ({ nazwa: p.nazwa, tekst: p.tekst, zrodlo: p.pochodzenie })),
     dzwignie: c.dzwignie,
@@ -205,6 +228,8 @@ export function zbudujScene(a: Analiza, podpis = zastrzezenie()): Scena {
       szerokosc: t.szerokosc,
       dlugosc: t.dlugosc,
       otoczenie: t.osm ?? undefined,
+      linie: a.parametry.ustalenia.strefa?.linie.map((l) => l.punkty),
+      cala: wynik.dzialka.powierzchnia < 0.985 * t.dzialka.powierzchnia ? t.dzialka.obrys : undefined,
     },
     podpis,
   );

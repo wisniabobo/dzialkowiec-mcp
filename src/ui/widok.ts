@@ -412,7 +412,7 @@ function pokaz(d: Scena, zachowaj = false) {
 <div class="scena" id="scena">
   <div class="narzedzia">
     <button class="przycisk" data-widok="3d" aria-pressed="true">3D</button><button class="przycisk" data-widok="rzut" aria-pressed="false">Z góry</button><button class="przycisk" data-widok="cad" aria-pressed="false">Rysunek CAD</button>
-    <button class="przycisk" data-warstwa="slonce" aria-pressed="false">Słońce w oknach</button><button class="przycisk" data-warstwa="garaz" aria-pressed="false" hidden>Garaż</button>${d.stoi ? '<button class="przycisk" data-warstwa="stoi" aria-pressed="false">Co naprawdę stoi</button>' : ''}
+    <button class="przycisk" data-warstwa="slonce" aria-pressed="false">Słońce w oknach</button><button class="przycisk" data-warstwa="garaz" aria-pressed="false" hidden>Garaż</button>${d.stoi ? `<button class="przycisk" data-warstwa="stoi" aria-pressed="false">${d.analiza === 'przyklad' ? 'Co naprawdę stoi' : 'Co stoi dziś'}</button>` : ''}
   </div>
   <div class="plansza" id="plansza" hidden></div>
   <svg class="roza" viewBox="0 0 34 44" aria-label="Kierunek północy"><g id="roza" style="transform-origin:17px 20px"><path d="M17 3l6 26-6-4-6 4z"/></g><text x="17" y="43">N</text></svg>

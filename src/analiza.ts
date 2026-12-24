@@ -2,11 +2,12 @@ import { createHash } from 'node:crypto';
 import { czytajDxf } from './cad/dxf.js';
 import { odczytajProjekt, type ProjektZDxf } from './cad/projekt.js';
 import { znajdzAdres } from './data/adresy.js';
-import { budynkiZEwidencji } from './data/budynki.js';
+import { budynkiZEwidencji, budynkiZKraju, opiszBudynki, polaczBudynki } from './data/budynki.js';
 import { type Ewidencja, ewidencjaWPunkcie } from './data/egib.js';
 import { BladZrodla, sprobuj } from './data/http.js';
 import { limityZTekstu, type OdczytLimitow } from './data/limity.js';
 import { pobierzOtoczenie } from './data/osm.js';
+import { doPamieci, zPamieci } from './data/pamiec.js';
 import { dokumentyAktu, type StanPlanistyczny, stanPlanistyczny, uchwalyPlanu } from './data/plany.js';
 import { rozpoznajSasiedztwo } from './data/sasiedztwo.js';
 import { type ZnalezioneZapisy, znajdzZapisy } from './data/uchwala.js';
@@ -220,15 +221,20 @@ async function wczytajTeren(ewid: DzialkaEwid[], brak: string[]): Promise<Teren>
   const czesci = kompleksy(dzialka);
   const { dlugosc, szerokosc } = zPuwg92(srodekPuwg(dzialka));
   const badane = przekroj(ewid, MAKS_EWIDENCJI);
-  const [ew, osm, oLukach] = await Promise.all([
+  const [ew, osm, budynki, oLukach] = await Promise.all([
     Promise.all(badane.map((e) => sprobuj(ewidencjaWPunkcie(srodekPuwg(dzialkaZObrysow(e.obrysy)))))),
     sprobuj(pobierzOtoczenie(dzialka)),
+    sprobuj(budynkiZKraju(dzialka)),
     luki(dzialka, czesci),
   ]);
   const uwagi: string[] = [];
   if (brak.length) uwagi.push(`Nie ma w ewidencji: ${skrocDzialki(brak)}. Policzono bez nich, więc sprawdź numery.`);
   let otoczenie = osm.ok ? osm.dane : null;
-  if (!otoczenie) {
+  // Pusta odpowiedź ewidencji nie dowodzi, że nic nie stoi: część powiatów nie przekazała jeszcze budynków.
+  if (budynki.ok && budynki.dane.length) {
+    otoczenie = polaczBudynki(dzialka, budynki.dane, otoczenie);
+    if (!osm.ok) uwagi.push('OpenStreetMap nie odpowiada, więc dróg wokół działki nie uwzględniono.');
+  } else if (!otoczenie) {
     const zapas = await sprobuj(budynkiZEwidencji(dzialka));
     if (zapas.ok) otoczenie = zapas.dane;
     uwagi.push(
@@ -237,7 +243,10 @@ async function wczytajTeren(ewid: DzialkaEwid[], brak: string[]): Promise<Teren>
         : `${osm.ok ? '' : osm.blad}. Budynków i dróg wokół działki nie uwzględniono.`,
     );
   }
-  const s = await rozpoznajSasiedztwo(dzialka, otoczenie);
+  const [s] = await Promise.all([
+    rozpoznajSasiedztwo(dzialka, otoczenie),
+    otoczenie && opiszBudynki(dzialka, otoczenie),
+  ]);
   uwagi.push(...s.uwagi, ...oLukach);
 
   const znane = ew.flatMap((e) => (e.ok && e.dane ? [e.dane] : []));
@@ -278,7 +287,21 @@ async function wczytajTeren(ewid: DzialkaEwid[], brak: string[]): Promise<Teren>
   };
 }
 
-export const plan = (t: Teren): Promise<StanPlanistyczny> => stanPlanistyczny(t.dzialka);
+const MIESIAC = 30 * 24 * 3_600_000;
+
+/**
+ * Stan planistyczny działki. Krajowy rejestr bywa niedostępny po kilka minut, więc ostatnia pełna odpowiedź zostaje
+ * na dysku i zastępuje niepełną: plany zmieniają się raz na kilka lat, a nie z godziny na godzinę.
+ */
+export async function plan(t: Teren): Promise<StanPlanistyczny> {
+  const s = await stanPlanistyczny(t.dzialka, t.ewid[0]?.id.slice(0, 6));
+  const klucz = `plan-1:${t.ewid.map((e) => e.id).sort()}`;
+  if (!s.bledy.length) {
+    void doPamieci(klucz, s);
+    return s;
+  }
+  return (await zPamieci<StanPlanistyczny>(klucz, MIESIAC)) ?? s;
+}
 
 /** Sprawdzenia ruszają od razu, równolegle z zapytaniem o plan. */
 export const zagrozenia = (

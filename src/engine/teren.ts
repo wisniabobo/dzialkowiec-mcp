@@ -31,6 +31,8 @@ export interface DaneTerenu {
   dzialka: Dzialka;
   zabudowa: Zabudowa;
   bryly: Bryla[];
+  /** Budynki, które zostają na działce. */
+  stoja?: Obszar;
   /** Kierunek główny zabudowy [rad]; siatka i parkingi ustawiają się równolegle do niej. */
   kat: number;
   otoczenie: Otoczenie;
@@ -176,7 +178,9 @@ export function zaplanujTeren(d: DaneTerenu): WynikTerenu {
 function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   const R = (o: Obszar) => obrocObszar(o, -d.kat);
   const dzialka = R(d.dzialka.obrys);
-  const budynki = suma(d.bryly.map((b) => R([b.rzut])[0] as Pierscien));
+  const nowe = suma(d.bryly.map((b) => R([b.rzut])[0] as Pierscien));
+  const stoja = d.stoja?.length ? przeciecie(R(d.stoja), dzialka) : [];
+  const budynki = stoja.length ? suma([...nowe, ...stoja]) : nowe;
   const okna = d.otoczenie.budynki.filter((s) => s.mieszkalny).flatMap((s) => R(s.rzut));
   const linie = (droga: boolean) =>
     d.dzialka.boki
@@ -457,7 +461,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   const cs = Math.cos(-d.kat);
   const sn = Math.sin(-d.kat);
   const slonce = d.sloncePlacu.map((s) => ({ ...s, dx: s.dx * cs - s.dy * sn, dy: s.dx * sn + s.dy * cs }));
-  const srodekZabudowy = srodekCiezkosci(budynki);
+  const srodekZabudowy = srodekCiezkosci(nowe);
 
   /**
    * Prostokąt o danej powierzchni w dozwolonej masce; `koszt` rozstrzyga między miejscami.
@@ -587,7 +591,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   let wjazd: Pierscien | undefined;
   if (d.parkowanie === 'podziemne' && d.garaz > 0 && rodzaj.garaz) {
     const maks = odsun(dzialka, d.maks ? -0.5 : -1.5);
-    const przy = (r: number) => przeciecie(odsun(budynki, r), maks);
+    const przy = (r: number) => bez(przeciecie(odsun(nowe, r), maks), wokol(stoja, 1.5));
     let dol = 0;
     let gora = 80;
     for (let i = 0; i < 18; i++) {
@@ -829,7 +833,7 @@ function plan(d: DaneTerenu, najpierwPlac: boolean): WynikTerenu {
   let zielenGrunt = Math.max(0, A - zabudowa - nieZielone);
   let zielenStrop = 0;
   if (garaz) {
-    const poza = roznica(garaz.obrys, budynki);
+    const poza = roznica(garaz.obrys, nowe);
     const polePoza = pole(poza);
     const twardeNaStropie = twardeNaDzialce.length ? pole(przeciecie(poza, twardeNaDzialce)) : 0;
     const placNaStropie = plac ? 0.8 * pole(przeciecie(poza, [plac])) : 0;

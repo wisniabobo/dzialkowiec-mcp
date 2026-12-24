@@ -1,3 +1,4 @@
+import { ocenIstniejace } from '../engine/istniejace.js';
 import type { Dzialka } from '../geo/dzialka.js';
 import { type Obszar, type Punkt, ramkaObszaru } from '../geo/geometria.js';
 import { przepis } from '../law/zrodla.js';
@@ -552,16 +553,20 @@ const SPRAWDZENIA: Record<Kategoria, Sprawdzenie> = {
     return { poziom: 'ok', fakt, zrodlo };
   },
 
-  async rozbiorka({ osm }) {
-    const zrodlo = osm?.blisko ? 'OpenStreetMap' : 'Ewidencja budynków (GUGiK)';
+  async rozbiorka({ osm, dzialka }) {
+    const zrodlo = 'Ewidencja budynków i BDOT10k (GUGiK), OpenStreetMap';
     if (!osm) return { poziom: 'brak danych', fakt: 'mapa nie odpowiedziała', zrodlo };
-    if (!osm.naDzialce.length) return { poziom: 'ok', fakt: 'na mapie nie widać budynków na działce', zrodlo };
-    const razem = osm.naDzialce.reduce((s, b) => s + b.powierzchnia, 0);
+    const s = ocenIstniejace(osm.naDzialce, dzialka);
+    if (!s) return { poziom: 'ok', fakt: 'w ewidencji i na mapie nie widać budynków na działce', zrodlo };
+    const zabytek = s.budynki.some((b) => b.zabytek);
+    const opisy = s.budynki.slice(0, 4).map((b) => `${b.opis} ${Math.round(b.zabudowa)} m²`);
     return {
       poziom: 'uwaga',
-      fakt: `na działce stoi ${osm.naDzialce.length} bud. o łącznym rzucie ok. ${razem} m²`,
-      skutek: 'koncepcja zakłada pusty teren; istniejące budynki trzeba rozebrać albo uwzględnić w projekcie',
-      zrob: 'sprawdź, czy budynek nie jest w gminnej ewidencji zabytków i czy ma lokatorów',
+      fakt: `na działce stoi: ${opisy.join(', ')}${s.budynki.length > 4 ? ` i ${s.budynki.length - 4} innych` : ''}`,
+      skutek: zabytek
+        ? 'jeden z budynków jest oznaczony na mapie topograficznej jako zabytek: rozbiórka i przebudowa wymagają zgody konserwatora'
+        : 'budynek trzeba rozebrać albo wliczyć w limity planu; rozbiórka kosztuje, a lokatorów i współwłaścicieli nie da się pominąć',
+      zrob: 'sprawdź w księdze wieczystej, czyj jest budynek, w gminie, czy nie jest w ewidencji zabytków, i na miejscu, czy ktoś w nim mieszka',
       zrodlo,
     };
   },

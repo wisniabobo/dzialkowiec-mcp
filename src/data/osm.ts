@@ -1,5 +1,5 @@
 import { KONFIG } from '../config.js';
-import type { BudynekSasiada, OsDrogi } from '../engine/typy.js';
+import type { BudynekIstniejacy, BudynekSasiada, OsDrogi, RodzajBudynku } from '../engine/typy.js';
 import type { Dzialka } from '../geo/dzialka.js';
 import {
   naLewo,
@@ -46,8 +46,8 @@ export interface Usluga {
 
 export interface OtoczenieOsm {
   budynki: BudynekSasiada[];
-  /** Budynki stojące na samej działce (do rozbiórki albo ochrony). */
-  naDzialce: { powierzchnia: number; rodzaj: string }[];
+  /** Budynki, które stoją na samej działce, w całości albo w części. */
+  naDzialce: BudynekIstniejacy[];
   drogi: OsDrogi[];
   linie: ObiektLiniowy[];
   obszary: ObiektObszarowy[];
@@ -103,6 +103,36 @@ const WYSOKOSC_TYPOWA: Record<string, number> = {
   church: 16,
   farm_auxiliary: 6,
   barn: 7,
+};
+
+/** Co to za budynek według OpenStreetMap; „yes” znaczy tylko tyle, że jakiś stoi. */
+const OPISY: Record<string, [string, RodzajBudynku]> = {
+  house: ['dom jednorodzinny', 'mieszkalny'],
+  detached: ['dom jednorodzinny', 'mieszkalny'],
+  semidetached_house: ['połowa bliźniaka', 'mieszkalny'],
+  terrace: ['dom szeregowy', 'mieszkalny'],
+  bungalow: ['dom jednorodzinny', 'mieszkalny'],
+  apartments: ['budynek wielorodzinny', 'mieszkalny'],
+  residential: ['budynek mieszkalny', 'mieszkalny'],
+  garage: ['garaż', 'transport'],
+  garages: ['garaże', 'transport'],
+  carport: ['wiata', 'transport'],
+  shed: ['szopa', 'gospodarczy'],
+  barn: ['stodoła', 'gospodarczy'],
+  farm_auxiliary: ['budynek gospodarczy', 'gospodarczy'],
+  greenhouse: ['szklarnia', 'gospodarczy'],
+  industrial: ['budynek przemysłowy', 'przemysł'],
+  warehouse: ['magazyn', 'magazyn'],
+  retail: ['sklep', 'handel'],
+  commercial: ['budynek usługowy', 'handel'],
+  supermarket: ['sklep', 'handel'],
+  kiosk: ['kiosk', 'handel'],
+  office: ['biurowiec', 'biuro'],
+  school: ['szkoła', 'oświata'],
+  kindergarten: ['przedszkole', 'oświata'],
+  church: ['kościół', 'oświata'],
+  chapel: ['kaplica', 'oświata'],
+  hospital: ['szpital', 'zdrowie'],
 };
 
 const kategoria = (t: Record<string, string>): KategoriaDrogi | null => {
@@ -185,6 +215,10 @@ node${wokolSrodka(700)}[highway=bus_stop];node${wokolSrodka(900)}[railway~"^(tra
   return { ...przetworz([...b1, ...(b2.ok ? b2.dane : [])], d), blisko: true, daleko: b2.ok };
 }
 
+/** Ile budynku musi leżeć na działce, żeby to nie był błąd pomiaru przy granicy. */
+export const naPewnoNaTerenie = (wspolne: number, m2: number): boolean =>
+  wspolne > 15 || (wspolne > 4 && wspolne > 0.05 * m2);
+
 /** Łączny czas na OpenStreetMap. Po nim analiza idzie dalej na danych z ewidencji. */
 const BUDZET = 6500;
 
@@ -253,20 +287,33 @@ export function przetworz(elementy: Element[], d: Dzialka): Omit<OtoczenieOsm, '
       if (!obrysy.length) continue;
       const m2 = pole(obrysy);
       if (m2 < 12) continue;
-      if (pole(przeciecie(obrysy, d.obrys)) > 0.5 * m2) {
-        w.naDzialce.push({ powierzchnia: Math.round(m2), rodzaj: t.building });
-        continue;
-      }
       const h = Number.parseFloat((t.height ?? '').replace(',', '.'));
       const n = Number.parseFloat(t['building:levels'] ?? '');
       const dach = Number.parseFloat(t['roof:levels'] ?? '0') || 0;
       const znana = h > 1 || n > 0;
-      w.budynki.push({
+      const budynek: BudynekSasiada = {
         rzut: obrysy.map((r) => uprosc(r, 0.15)),
         wysokosc: h > 1 ? h : n > 0 ? n * 3 + 1 + dach * 2.5 : (WYSOKOSC_TYPOWA[t.building] ?? (m2 < 45 ? 3 : 8)),
         wysokoscZ: znana ? 'dane' : 'szacunek',
         mieszkalny: !NIEMIESZKALNE.has(t.building) && m2 >= 45,
-      });
+      };
+      const wspolne = pole(przeciecie(obrysy, d.obrys));
+      if (naPewnoNaTerenie(wspolne, m2)) {
+        // „building=yes” nie mówi, co to jest, więc nie zgadujemy przeznaczenia.
+        const [opis, rodzaj] = OPISY[t.building] ?? ['budynek o nieznanym przeznaczeniu', 'inny'];
+        const kondygnacje = n > 0 ? Math.round(n) + Math.round(dach) : undefined;
+        w.naDzialce.push({
+          ...budynek,
+          opis,
+          rodzaj,
+          wielorodzinny:
+            rodzaj === 'mieszkalny' && (t.building === 'apartments' || (kondygnacje ?? 0) >= 3) ? true : undefined,
+          powierzchnia: Math.round(m2),
+          naTerenie: Math.round(wspolne),
+          kondygnacje,
+        });
+      }
+      if (wspolne <= 0.5 * m2) w.budynki.push(budynek);
       continue;
     }
     if (e.geometry && e.geometry.length > 1) {

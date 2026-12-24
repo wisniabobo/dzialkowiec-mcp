@@ -1,12 +1,16 @@
 import type { Bok, Dzialka } from '../geo/dzialka.js';
 import { type Obszar, odsun, otoczLinie, type Punkt, pole, roznica, suma } from '../geo/geometria.js';
 import * as WT from '../law/wt.js';
+import type { ScianaWGranicy } from './plomba.js';
+import { liniaPrzyBoku } from './strefa.js';
 import type { Otoczenie } from './typy.js';
 
 export interface WarunkiObszaru {
   kondygnacje: number;
   wielorodzinny: boolean;
   liniaZabudowy?: number;
+  /** Pas przed liniami zabudowy z rysunku planu: tam budynek stanąć nie może. */
+  przedLinia?: Obszar;
   /** Boki, przy których plan dopuszcza ścianę bez okien w samej granicy. */
   wGranicy?: string[];
   /**
@@ -21,6 +25,9 @@ export interface WarunkiObszaru {
    * ściany bez okien wolno stawiać 1,5 m od granicy (§ 11 ust. 3 pkt 3 lit. a).
    */
   waska?: number;
+  /** Ściany sąsiadów stojące w granicy i te z nich, do których budynek ma przylegać. */
+  sciany?: ScianaWGranicy[];
+  przylega?: ScianaWGranicy[];
   /** Ile metrów od budynków na sąsiednich działkach; domyślnie 8 m (§ 283). */
   odBudynkow?: { mieszkalne: number; inne: number };
 }
@@ -48,10 +55,16 @@ export const DOMYSLNA_LINIA_ZABUDOWY = 5;
 
 /** Ile metrów i dlaczego trzeba odsunąć ścianę z oknami od danego boku działki. */
 export function odsuniecie(b: Bok, w: WarunkiObszaru): { metry: number; powod: string } {
+  if (w.przylega?.some((p) => p.bok === b.id)) return { metry: 0, powod: WT.PODSTAWY.przySasiedzie };
   const slepa = w.slepa === true || (w.slepa !== undefined && !wzdluzOsi(b, w.slepa.os));
   if (slepa && w.wGranicy?.includes(b.id)) return { metry: 0, powod: WT.PODSTAWY.wGranicy };
   const zwykle = WT.odlegloscOdGranicy({ ...w, okna: !slepa });
+  const zRysunku = w.przedLinia && liniaPrzyBoku(b, w.przedLinia);
+  if (zRysunku !== undefined && zRysunku > (w.liniaZabudowy ?? 0) - 0.05)
+    return { metry: zRysunku, powod: 'linia zabudowy z rysunku planu' };
   switch (b.sasiedztwo) {
+    case 'teren':
+      return { metry: 0, powod: 'linia rozgraniczająca tereny planu, ta sama działka' };
     case 'droga':
       return w.liniaZabudowy !== undefined
         ? { metry: w.liniaZabudowy, powod: 'linia zabudowy z planu' }
@@ -75,8 +88,14 @@ export function obszarZabudowy(d: Dzialka, w: WarunkiObszaru, o: Otoczenie): Obs
   for (const b of d.boki) wykluczone.push(...otoczLinie(b.punkty, odsuniecie(b, w).metry));
   // Odległość pożarowa od budynków na sąsiednich działkach. Własnych do rozbiórki nie uwzględniamy.
   const od = w.odBudynkow ?? { mieszkalne: WT.POZAR.miedzyBudynkami, inne: WT.POZAR.miedzyBudynkami };
-  for (const s of o.budynki) wykluczone.push(...odsun(s.rzut, s.mieszkalny ? od.mieszkalne : od.inne, false));
+  for (const s of o.budynki) {
+    if (w.przylega?.some((p) => p.sasiad === s)) continue;
+    const m = s.mieszkalny ? od.mieszkalne : od.inne;
+    const wGranicy = !w.odBudynkow && w.sciany?.some((p) => p.sasiad === s);
+    wykluczone.push(...odsun(s.rzut, wGranicy ? WT.POZAR.odStojacegoWGranicy : m, false));
+  }
   for (const r of o.drogi) wykluczone.push(...otoczLinie(r.linia, r.bufor));
+  wykluczone.push(...(w.przedLinia ?? []));
   const wynik = roznica(d.obrys, suma(wykluczone));
   return wynik.filter((r) => pole([r]) > 1);
 }

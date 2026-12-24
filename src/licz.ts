@@ -2,16 +2,18 @@ import { BladZrodla } from './data/blad.js';
 import type { Ewidencja } from './data/egib.js';
 import type { OdczytanyLimit } from './data/limity.js';
 import type { OtoczenieOsm } from './data/osm.js';
-import type { StanPlanistyczny } from './data/plany.js';
+import type { PlanMiejscowy, StanPlanistyczny } from './data/plany.js';
 import type { Sasiad } from './data/sasiedztwo.js';
+import { drogaWPlanie, tenSamSymbol } from './data/symbole.js';
 import type { DzialkaEwid } from './data/uldk.js';
 import { skrocDzialki } from './data/wybor.js';
 import { policzChlonnosc, type ZapytanieChlonnosci } from './engine/chlonnosc.js';
 import { RODZAJE } from './engine/rodzaje.js';
+import type { StrefaPlanu } from './engine/strefa.js';
 import type { Chlonnosc, Ustalenia, Zabudowa, Zalozenia } from './engine/typy.js';
 import { mieszkaniaWPowiecie } from './engine/wzorce.js';
 import { type Dzialka, type Ksztalt, ksztalt, zPuwg } from './geo/dzialka.js';
-import { pole, przeciecie, punktWewnetrzny, wewnatrz } from './geo/geometria.js';
+import { pole, przeciecie, punktWewnetrzny, suma, wewnatrz } from './geo/geometria.js';
 import { przepis } from './law/zrodla.js';
 
 /**
@@ -132,8 +134,9 @@ export function zapytanie(t: Teren, p: ParametryChlonnosci): ZapytanieChlonnosci
     // Gdy plan podaje linię zabudowy, to ona rozstrzyga o odsunięciu od drogi.
     otoczenie: {
       budynki: t.osm?.budynki ?? [],
-      drogi: p.ustalenia.liniaZabudowy === undefined ? (t.osm?.drogi ?? []) : [],
+      drogi: p.ustalenia.liniaZabudowy === undefined && !p.ustalenia.strefa?.linie.length ? (t.osm?.drogi ?? []) : [],
     },
+    istniejace: t.osm?.naDzialce,
     szerokosc: t.szerokosc,
     dlugosc: t.dlugosc,
     rynek: mieszkaniaWPowiecie(t.ewid[0]?.id),
@@ -186,6 +189,32 @@ export function ustaleniaZLimitow(l: OdczytanyLimit[], z: Zabudowa, powierzchnia
     ...(RODZAJE[z].mieszkalny ? { miejscNaMieszkanie: v.parking } : { miejscNa100m2: v.parking }),
   };
   return Object.fromEntries(Object.entries(u).filter(([, x]) => x !== undefined));
+}
+
+/**
+ * Granice, ulice i linie zabudowy dla wybranego terenu. Bez wartości, gdy gmina nie udostępnia rysunku w wektorach
+ * albo podany symbol nie leży na działce.
+ */
+export function strefaPlanu(
+  p: Pick<PlanMiejscowy, 'symbol' | 'tereny' | 'linie'>,
+  symbol: string | undefined = p.symbol,
+): StrefaPlanu | undefined {
+  const naDzialce = (p.tereny ?? []).filter((t) => t.udzial > 0.001);
+  const wybrane = naDzialce.filter((t) => tenSamSymbol(t.symbol, symbol));
+  if (!wybrane.length) return undefined;
+  return {
+    symbol: (wybrane[0] as (typeof wybrane)[number]).symbol,
+    obrys: suma(wybrane.flatMap((t) => t.obrys)),
+    udzial: Math.min(
+      1,
+      wybrane.reduce((s, t) => s + t.udzial, 0),
+    ),
+    reszta: naDzialce.filter((t) => !wybrane.includes(t)).map(({ symbol, udzial }) => ({ symbol, udzial })),
+    drogi: (p.tereny ?? [])
+      .filter((t) => drogaWPlanie(t.symbol) && !wybrane.includes(t))
+      .map(({ symbol, obrys }) => ({ symbol, obrys })),
+    linie: p.linie ?? [],
+  };
 }
 
 /** Limity ze strefy planu ogólnego: przydatne, gdy nie ma planu miejscowego ani decyzji WZ. */

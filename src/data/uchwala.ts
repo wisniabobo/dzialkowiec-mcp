@@ -122,6 +122,8 @@ async function pobierzUchwale(url: string): Promise<Uchwala> {
     const html = new TextDecoder(
       /^(iso-8859-2|windows-1250|utf-8)$/i.test(kodowanie ?? '') ? kodowanie : 'utf-8',
     ).decode(dane);
+    const zPortalu = await plikiPortalu(koncowy, html);
+    if (zPortalu) return { url: koncowy, tekst: '', pliki: zPortalu };
     const pliki = [...html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"'#]+)["'][^>]*>([\s\S]*?)<\/a>/gi)]
       .map((m) => ({ opis: bezPowtorzen(bezZnacznikow(m[2] as string)).slice(0, 120), url: odkoduj(m[1] as string) }))
       .flatMap((p) => {
@@ -142,6 +144,43 @@ async function pobierzUchwale(url: string): Promise<Uchwala> {
     };
   }
   throw new BladZrodla('Uchwała', `nieobsługiwany format pliku (${typ || 'nieznany'})`, 415);
+}
+
+interface PlikPortalu {
+  Id: number;
+  Name?: string;
+  TypeDescription?: string;
+}
+
+/**
+ * Portale „Prawo miejscowe” wielu miast to pusta strona, którą dopiero przeglądarka wypełnia treścią. Adres pliku
+ * uchwały podaje ich publiczne API; numer instytucji w pytaniu nie ma znaczenia, właściwy jest w odpowiedzi.
+ */
+export async function plikiPortalu(
+  adres: string,
+  html: string,
+  pobierz: (url: string) => Promise<{ dane: Buffer }> = pobierzPubliczny,
+): Promise<Uchwala['pliki'] | null> {
+  const u = new URL(adres);
+  const nr = u.pathname.match(/^\/[^/]+\/document\/(\d+)/)?.[1];
+  if (!nr || !html.includes('InstitutionCodeName')) return null;
+  const r = await sprobuj(pobierz(`${u.origin}/api/documents/1/details/${nr}/null`));
+  if (!r.ok) return [];
+  try {
+    const d = JSON.parse(r.dane.dane.toString('utf8')) as {
+      InstitutionId?: number;
+      ActNumber?: string;
+      Files?: PlikPortalu[];
+    };
+    return (d.Files ?? [])
+      .filter((f) => Number.isInteger(f.Id) && !/załącznik/i.test(f.TypeDescription ?? ''))
+      .map((f) => ({
+        opis: `Treść uchwały ${d.ActNumber ?? ''}`.trim(),
+        url: `${u.origin}/api/file/${d.InstitutionId ?? 1}/${f.Id}`,
+      }));
+  } catch {
+    return [];
+  }
 }
 
 /**

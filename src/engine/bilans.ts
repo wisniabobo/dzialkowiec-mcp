@@ -19,6 +19,8 @@ export interface Limity {
   minDzialka: number;
   /** Najwięcej domów na terenie; Infinity, gdy nikt tego nie ograniczył. */
   maksDomow: number;
+  /** Ile zabudowy zajmują budynki, które zostają na działce [m²]. */
+  stoi?: { zabudowa: number; calkowita: number };
 }
 
 export interface Program {
@@ -103,6 +105,9 @@ export function stanRzutow(
   parkowanie: Parkowanie,
 ): Stan {
   const A = l.powierzchniaDzialki;
+  const stoi = l.stoi ?? { zabudowa: 0, calkowita: 0 };
+  /** Teren, którego nie zajmuje to, co już stoi. */
+  const wolne = A - stoi.zabudowa;
   const wielorodzinna = pr.zabudowa === 'wielorodzinna';
   const rodzaj = RODZAJE[pr.zabudowa];
   const glebokosc = skrzydla[0]?.glebokosc ?? 12;
@@ -139,29 +144,30 @@ export function stanRzutow(
     const wspolne = klatki * TEREN.dojscieNaKlatke + TEREN.odpady + plac * 0.8 + manewry;
     if (podziemie) {
       const potrzeba = miejsca * TEREN.miejscePodziemne;
-      const maks = A * (pr.maks ? 0.95 : 0.82);
+      const maks = wolne * (pr.maks ? 0.95 : 0.82);
       poziomyGarazu = potrzeba <= maks * 0.75 ? 1 : potrzeba <= maks * 1.7 ? 2 : 3;
       garaz = Math.min(maks, potrzeba / poziomyGarazu);
       const pozaBudynkiem = Math.max(0, garaz - powierzchnie.zabudowy * 0.95);
       const utwardzone = wspolne + TEREN.rampa;
-      const grunt = Math.max(0, A - powierzchnie.zabudowy - pozaBudynkiem - TEREN.rampa);
+      const grunt = Math.max(0, wolne - powierzchnie.zabudowy - pozaBudynkiem - TEREN.rampa);
       const strop = Math.max(0, pozaBudynkiem - Math.max(0, utwardzone - TEREN.rampa));
       zielen = (grunt + 0.5 * strop) / A;
     } else {
       const utwardzone = miejsca * TEREN.miejsceNaziemne + TEREN.dojazd + wspolne;
-      zielen = Math.max(0, A - powierzchnie.zabudowy - utwardzone) / A;
+      zielen = Math.max(0, wolne - powierzchnie.zabudowy - utwardzone) / A;
     }
   } else {
     const naDom = pr.zabudowa === 'szeregowa' ? TEREN.naDomSzeregowy : TEREN.naDomWolny;
-    zielen = Math.max(0, A - powierzchnie.zabudowy - mieszkania * naDom) / A;
+    zielen = Math.max(0, wolne - powierzchnie.zabudowy - mieszkania * naDom) / A;
   }
 
   zielen += zielenNaDachu(pr.maks && wielorodzinna, powierzchnie.zabudowy, (l.zielen - zielen) * A) / A;
 
   const naruszenia: Ograniczenie[] = [];
   const eps = 1e-6;
-  if (powierzchnie.calkowita > l.intensywnosc * A * (1 + eps)) naruszenia.push('intensywność zabudowy');
-  if (powierzchnie.zabudowy > l.zabudowa * A * (1 + eps)) naruszenia.push('powierzchnia zabudowy');
+  if (powierzchnie.calkowita + stoi.calkowita > l.intensywnosc * A * (1 + eps))
+    naruszenia.push('intensywność zabudowy');
+  if (powierzchnie.zabudowy + stoi.zabudowa > l.zabudowa * A * (1 + eps)) naruszenia.push('powierzchnia zabudowy');
   if (zielen < l.zielen - eps) naruszenia.push('zieleń i parking');
   if (!rodzaj.ciagly && l.minDzialka > 0 && mieszkania > 1 && mieszkania > (A * 0.88) / l.minDzialka)
     naruszenia.push('minimalna działka na dom');

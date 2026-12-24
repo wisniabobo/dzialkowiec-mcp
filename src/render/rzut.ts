@@ -1,3 +1,5 @@
+import type { Analiza } from '../analiza.js';
+import type { StojacyBudynek } from '../engine/istniejace.js';
 import type { BudynekSasiada, OsDrogi, Wariant } from '../engine/typy.js';
 import type { Dzialka } from '../geo/dzialka.js';
 import {
@@ -62,14 +64,33 @@ export interface OpcjeRzutu {
   obszarZabudowy?: Obszar;
   budynki?: BudynekSasiada[];
   drogi?: OsDrogi[];
+  /** To, co już stoi na działce: budynki, które zostają, i te do rozbiórki. */
+  istniejace?: StojacyBudynek[];
+  /** Obrys całej działki, gdy koncepcja obejmuje tylko jej część leżącą w jednym terenie planu. */
+  cala?: Obszar;
+  /** Linie zabudowy z rysunku planu. */
+  linie?: Punkt[][];
   legenda?: boolean;
   /** Litery i długości boków; na małych rysunkach są nieczytelne. */
   podpisy?: boolean;
 }
 
+/** Rysunek wariantu razem ze wszystkim, co wiadomo o działce: otoczeniem, zabudową zastaną i liniami z planu. */
+export const rzutAnalizy = (a: Pick<Analiza, 'wynik' | 'teren' | 'parametry'>, numer = 0, o: OpcjeRzutu = {}): string =>
+  rysujRzut(a.wynik.dzialka, {
+    wariant: a.wynik.warianty[numer],
+    obszarZabudowy: a.wynik.obszarZabudowy,
+    budynki: a.teren.osm?.budynki,
+    drogi: a.teren.osm?.drogi,
+    istniejace: a.wynik.istniejace?.budynki,
+    linie: a.parametry.ustalenia.strefa?.linie.map((l) => l.punkty),
+    ...(a.wynik.dzialka.powierzchnia < 0.985 * a.teren.dzialka.powierzchnia ? { cala: a.teren.dzialka.obrys } : {}),
+    ...o,
+  });
+
 export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
   const W = o.szerokosc ?? 900;
-  const b = ramka(d.obrys.flat());
+  const b = ramka((o.cala ?? d.obrys).flat());
   const m = o.margines ?? Math.max(12, Math.min(30, Math.max(b.maxX - b.minX, b.maxY - b.minY) * 0.22));
   const x0 = o.okno?.minX ?? b.minX - m;
   const y1 = o.okno?.maxY ?? b.maxY + m;
@@ -82,6 +103,12 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
   const Y = (p: Punkt) => (y1 - p.y) * s;
   const sciezka = (obs: Obszar) => obs.map((r) => `M${r.map((p) => `${f(X(p))} ${f(Y(p))}`).join('L')}Z`).join('');
   const linia = (l: Punkt[]) => `M${l.map((p) => `${f(X(p))} ${f(Y(p))}`).join('L')}`;
+  /** Tylko to, co wchodzi w kadr: reszty i tak nie widać, a rasteryzator wywraca się na kształtach daleko poza nim. */
+  const wKadrze = (l: Punkt[], zapas = 0): boolean => {
+    const r = ramka(l);
+    return r.maxX > x0 - zapas && r.minX < x0 + szer + zapas && r.maxY > y1 - wys - zapas && r.minY < y1 + zapas;
+  };
+  const drogi = (o.drogi ?? []).filter((r) => wKadrze(r.linia, 3));
   const c: string[] = [];
   const tekst = (p: { x: number; y: number }, t: string, r: number, extra = '') =>
     `<text x="${f(p.x)}" y="${f(p.y)}" font-size="${r}" text-anchor="middle" dominant-baseline="central" ${extra}>${esc(t)}</text>`;
@@ -103,11 +130,11 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
   };
 
   // Otoczenie
-  for (const r of o.drogi ?? [])
+  for (const r of drogi)
     c.push(
       `<path d="${linia(r.linia)}" fill="none" stroke="${BARWY.droga}" stroke-width="${f(6 * s)}" stroke-linecap="round" stroke-linejoin="round"/>`,
     );
-  for (const r of o.drogi ?? []) {
+  for (const r of drogi) {
     const p = najdluzszyWidoczny(r.linia, { x0, y1, szer, wys });
     if (!r.nazwa || !p) continue;
     const a = (-Math.atan2(p.b.y - p.a.y, p.b.x - p.a.x) * 180) / Math.PI;
@@ -115,11 +142,12 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
     const q = { x: (X(p.a) + X(p.b)) / 2, y: (Y(p.a) + Y(p.b)) / 2 };
     c.push(tekst(q, r.nazwa, pismo * 0.95, `fill="${BARWY.szary}" transform="rotate(${f(kat)} ${f(q.x)} ${f(q.y)})"`));
   }
-  for (const n of o.budynki ?? [])
+  for (const n of (o.budynki ?? []).filter((x) => wKadrze(x.rzut.flat())))
     c.push(`<path d="${sciezka(n.rzut)}" fill="${BARWY.sasiad}" stroke="${BARWY.szary}" stroke-width="0.8"/>`);
 
   // Działka
   const w = o.wariant;
+  if (o.cala) c.push(`<path d="${sciezka(o.cala)}" fill="#f1efe6" fill-rule="evenodd"/>`);
   c.push(`<path d="${sciezka(d.obrys)}" fill="${w ? BARWY.zielen : '#f7f9f5'}" fill-rule="evenodd"/>`);
   if (w) {
     const t = w.teren;
@@ -175,6 +203,23 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
     c.push(
       `<path d="${sciezka(o.obszarZabudowy)}" fill="none" stroke="${BARWY.czerwien}" stroke-width="1.1" stroke-dasharray="4 3"/>`,
     );
+  for (const l of (o.linie ?? []).filter((x) => wKadrze(x)))
+    c.push(`<path d="${linia(l)}" fill="none" stroke="${BARWY.czerwien}" stroke-width="1.8"/>`);
+  for (const q of (o.istniejace ?? []).filter((x) => x.zostaje || !w)) {
+    const r = ramka(q.rzut.flat());
+    const p = punktWewnetrzny(q.rzut);
+    c.push(
+      `<path d="${sciezka(q.rzut)}" fill="#d5dade" stroke="${BARWY.tusz}" stroke-width="1.6"/>`,
+      tekst(
+        { x: X(p), y: Y(p) },
+        q.kondygnacje ? rzymska(q.kondygnacje) : 'istn.',
+        pismo * 1.1,
+        `font-weight="600" fill="${BARWY.tusz}"`,
+      ),
+    );
+    if ((r.maxX - r.minX) * s > pismo * 6 && q.kondygnacje)
+      c.push(tekst({ x: X(p), y: Y(p) + pismo * 1.15 }, 'stoi', pismo * 0.8, `fill="${BARWY.tusz}"`));
+  }
   for (const q of w?.bryly ?? []) {
     c.push(
       `<path d="${sciezka([q.rzut])}" fill="${q.zielonyDach ? BARWY.zielen : '#fff'}"/><path d="${sciezka([q.rzut])}" fill="url(#szraf)" stroke="${BARWY.tusz}" stroke-width="2.1" stroke-linejoin="miter"/>`,
@@ -189,7 +234,15 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
     );
   }
 
+  // Budynki do rozbiórki kreskujemy na wierzchu, żeby było widać, co znika pod nowym budynkiem.
+  for (const q of (o.istniejace ?? []).filter((x) => !x.zostaje && w))
+    c.push(`<path d="${sciezka(q.rzut)}" fill="none" stroke="#8a5a2b" stroke-width="1.4" stroke-dasharray="6 3"/>`);
+
   // Granica działki: linia kreska-kropka, litery boków i długości
+  if (o.cala)
+    c.push(
+      `<path d="${sciezka(o.cala)}" fill="none" stroke="${BARWY.tusz}" stroke-width="1.2" stroke-dasharray="15 4 3 4"/>`,
+    );
   c.push(
     `<path d="${sciezka(d.obrys)}" fill="none" stroke="${BARWY.tusz}" stroke-width="2.4" stroke-dasharray="15 4 3 4"/>`,
   );
@@ -236,6 +289,30 @@ export function rysujRzut(d: Dzialka, o: OpcjeRzutu = {}): string {
         'budynek (kondygnacje)',
       ],
       [`<path d="M0 5H16" stroke="${BARWY.czerwien}" stroke-width="1.2" stroke-dasharray="4 3"/>`, 'granica zabudowy'],
+      ...(o.linie?.some((l) => wKadrze(l))
+        ? [
+            [`<path d="M0 5H16" stroke="${BARWY.czerwien}" stroke-width="1.8"/>`, 'linia zabudowy z planu'] as [
+              string,
+              string,
+            ],
+          ]
+        : []),
+      ...(o.istniejace?.some((q) => !q.zostaje)
+        ? [
+            [`<path d="M0 5H16" stroke="#8a5a2b" stroke-width="1.3" stroke-dasharray="6 3"/>`, 'do rozbiórki'] as [
+              string,
+              string,
+            ],
+          ]
+        : []),
+      ...(o.istniejace?.some((q) => q.zostaje)
+        ? [
+            [`<rect width="14" height="10" fill="#d5dade" stroke="${BARWY.tusz}" stroke-width="1.2"/>`, 'już stoi'] as [
+              string,
+              string,
+            ],
+          ]
+        : []),
       ...(w.teren.garaz
         ? [
             [

@@ -64,8 +64,12 @@ export const MIESZKANIE = { wysokosc: 2.5, minPowierzchnia: 25 } as const;
 /** § 96: pomieszczenie na rowery i wózki w budynku wielorodzinnym [m²]. */
 export const ROWEROWNIA = 15;
 
-/** § 283: odległość między budynkami mieszkalnymi oraz od lasu [m]. */
-export const POZAR = { miedzyBudynkami: 8, odLasu: 12, odNiezabudowanej: 4 } as const;
+/**
+ * § 283: odległość między budynkami mieszkalnymi oraz od lasu [m]. Ściana w granicy działki jest ścianą oddzielenia
+ * przeciwpożarowego (§ 284 ust. 3), więc od budynku, który w niej stoi, zostaje połowa pasa przy ścianach bocznych
+ * (§ 283 ust. 12).
+ */
+export const POZAR = { miedzyBudynkami: 8, odLasu: 12, odNiezabudowanej: 4, odStojacegoWGranicy: 4 } as const;
 
 /**
  * Hala produkcyjna lub magazynowa: 30 m od cudzego budynku mieszkalnego przy zabudowie ponad 1000 m² (§ 11 ust. 9)
@@ -81,6 +85,7 @@ export const PODSTAWY = {
   granicaDroga: przepis('WT', '§ 11 ust. 7'),
   waskaDzialka: przepis('WT', '§ 11 ust. 3 pkt 3'),
   wGranicy: przepis('WT', '§ 11 ust. 3 pkt 1–2'),
+  przySasiedzie: przepis('WT', '§ 11 ust. 3 pkt 2 i § 284 ust. 3'),
   przeslanianie: przepis('WT', '§ 12'),
   dojazd: przepis('WT', '§ 13'),
   parking: przepis('WT', '§ 16'),

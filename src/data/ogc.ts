@@ -1,6 +1,6 @@
 import { XMLParser } from 'fast-xml-parser';
 import { PNG } from 'pngjs';
-import type { Pierscien, Prostokat, Punkt } from '../geo/geometria.js';
+import { naLewo, type Obszar, type Pierscien, type Prostokat, type Punkt } from '../geo/geometria.js';
 import { adres, type OpcjePobrania, pobierz, tekst } from './http.js';
 
 /** Zapytania WMS i WFS w układzie PUWG 1992. W WMS 1.3.0 i WFS 2.0 oś północna idzie pierwsza. */
@@ -176,3 +176,28 @@ export const posList = (s: string): Pierscien => {
   if (r.length > 1 && r[0]?.x === r.at(-1)?.x && r[0]?.y === r.at(-1)?.y) r.pop();
   return r;
 };
+
+/** Wszystkie elementy o danej nazwie, niezależnie od tego, jak głęboko siedzą. */
+function wszystkie(x: unknown, nazwy: RegExp, wynik: unknown[] = []): unknown[] {
+  if (Array.isArray(x)) for (const v of x) wszystkie(v, nazwy, wynik);
+  else if (x && typeof x === 'object')
+    for (const [k, v] of Object.entries(x))
+      if (nazwy.test(k)) wynik.push(...lista(v));
+      else wszystkie(v, nazwy, wynik);
+  return wynik;
+}
+const listyPunktow = (x: unknown): Pierscien[] => wszystkie(x, /^posList$/).map((v) => posList(napis(v)));
+
+/** Wielokąty z odpowiedzi WFS w PUWG 1992; otwory (podwórza) mają odwrotny kierunek niż obrys. */
+export const wielokatyGml = (x: unknown): Obszar[] =>
+  wszystkie(x, /^Polygon(Patch)?$/).flatMap((w) => {
+    const q = w as Xml;
+    const obrys = listyPunktow(q.exterior).filter((r) => r.length > 2);
+    if (!obrys.length) return [];
+    const otwory = listyPunktow(q.interior).filter((r) => r.length > 2);
+    return [[...obrys.map(naLewo), ...otwory.map((r) => naLewo(r).reverse())]];
+  });
+export const linieGml = (x: unknown): Punkt[][] =>
+  wszystkie(x, /^(LineString|LineStringSegment)$/)
+    .flatMap(listyPunktow)
+    .filter((l) => l.length > 1);

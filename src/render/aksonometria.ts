@@ -122,6 +122,10 @@ export function aksonometria(s: Scena, numer = 0, o: OpcjeAksonometrii = {}): st
   c.push(
     `<path d="${ks(s.obrys)}" fill="none" stroke="${BARWY_BRYL.tusz}" stroke-width="${gr(2)}" stroke-dasharray="${gr(13)} ${gr(4)} ${gr(3)} ${gr(4)}"/>`,
   );
+  for (const b of s.stoi ?? [])
+    c.push(
+      `<path d="${d(b.r)}" fill="none" stroke="#8a5a2b" stroke-width="${gr(1.2)}" stroke-dasharray="${gr(6)} ${gr(3)}"/>`,
+    );
   if (w?.garaz)
     c.push(
       `<path d="${ks(w.garaz)}" fill="none" stroke="${BARWY_BRYL.linia}" stroke-width="${gr(1)}" stroke-dasharray="${gr(6)} ${gr(4)}"/>`,
@@ -155,6 +159,7 @@ export function aksonometria(s: Scena, numer = 0, o: OpcjeAksonometrii = {}): st
   for (const b of s.sasiedzi) {
     if (!b.r.some((p) => u(p) > u0 - 5 && u(p) < u1 + 5 && v(p) > v0 - 5 && v(p) < v1 + 25)) continue;
     const r = poleXY(b.r) < 0 ? [...b.r].reverse() : b.r;
+    const jasna = b.w ? '#dde2e6' : BARWY_BRYL.sasiad;
     // Sąsiad stojący między patrzącym a działką zasłaniałby koncepcję, więc zostaje z niego sam obrys.
     const przed = obrys.some((p) => Math.abs(u(p) - u(r[0] as XY)) < 40 && v(p) > v(r[0] as XY)) && zaslania(r, b.h);
     obiekty.push({
@@ -162,8 +167,8 @@ export function aksonometria(s: Scena, numer = 0, o: OpcjeAksonometrii = {}): st
       rysuj: () =>
         przed
           ? `<path d="${d(r)}" fill="${BARWY_BRYL.sasiad}" fill-opacity=".7" stroke="${BARWY_BRYL.sasiadLinia}" stroke-width="${gr(1)}"/>`
-          : sciany(r, 0, b.h, BARWY_BRYL.sasiad, BARWY_BRYL.sasiadLinia) +
-            `<path d="${d(r, b.h)}" fill="#f8fafb" stroke="${BARWY_BRYL.sasiadLinia}" stroke-width="${gr(1)}"/>`,
+          : sciany(r, 0, b.h, jasna, BARWY_BRYL.sasiadLinia) +
+            `<path d="${d(r, b.h)}" fill="${b.w ? '#eceff1' : '#f8fafb'}" stroke="${BARWY_BRYL.sasiadLinia}" stroke-width="${gr(1)}"/>`,
     });
   }
   const styl = STYLE[w?.rodzaj ?? 'wielorodzinna'] ?? (STYLE.wielorodzinna as Styl);

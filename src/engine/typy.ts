@@ -1,5 +1,7 @@
 import type { Dzialka } from '../geo/dzialka.js';
 import type { Obszar, Pierscien, Punkt } from '../geo/geometria.js';
+import type { LosBudynkow, StanIstniejacy } from './istniejace.js';
+import type { StrefaPlanu } from './strefa.js';
 
 export type Zabudowa =
   'wielorodzinna' | 'szeregowa' | 'blizniacza' | 'jednorodzinna' | 'biurowa' | 'handlowa' | 'magazynowa';
@@ -30,6 +32,8 @@ export interface Ustalenia {
   srodmiejska?: boolean;
   /** Minimalna działka na jeden dom [m²]. */
   minDzialka?: number;
+  /** Teren z rysunku planu: granice, ulice i linie zabudowy. */
+  strefa?: StrefaPlanu;
 }
 
 export interface Zalozenia {
@@ -44,6 +48,8 @@ export interface Zalozenia {
   ileDomow?: number;
   /** Czy dołączyć wariant „ile da się legalnie upchnąć” (domyślnie tak). */
   maksymalny?: boolean;
+  /** Co z budynkami, które już stoją; bez wartości decyduje ich rodzaj. */
+  istniejace?: LosBudynkow;
 }
 
 /** Skąd jest liczba: z planu, z przepisu, z polskich danych o budynkach albo z założenia. */
@@ -62,6 +68,34 @@ export interface BudynekSasiada {
   mieszkalny: boolean;
   /** Skąd wiadomo, jak wysoki jest budynek. */
   wysokoscZ: 'dane' | 'szacunek';
+}
+
+export type RodzajBudynku =
+  | 'mieszkalny'
+  | 'gospodarczy'
+  | 'transport'
+  | 'oświata'
+  | 'zdrowie'
+  | 'biuro'
+  | 'handel'
+  | 'przemysł'
+  | 'magazyn'
+  | 'inny';
+
+/** Budynek, który już stoi na badanym terenie, w całości albo w części. */
+export interface BudynekIstniejacy extends BudynekSasiada {
+  /** Co to jest, słowami: „budynek wielorodzinny z usługami”. */
+  opis: string;
+  rodzaj: RodzajBudynku;
+  wielorodzinny?: boolean;
+  /** Numer w ewidencji budynków. */
+  id?: string;
+  /** Powierzchnia po obrysie: całego budynku i tego, co leży na badanym terenie [m²]. */
+  powierzchnia: number;
+  naTerenie: number;
+  kondygnacje?: number;
+  podziemne?: number;
+  zabytek?: boolean;
 }
 
 export interface OsDrogi {
@@ -220,4 +254,8 @@ export interface Chlonnosc {
   warianty: Wariant[];
   dzwignie: Dzwignia[];
   uwagi: string[];
+  /** To, co już stoi na działce. */
+  istniejace?: StanIstniejacy;
+  /** Pas przed liniami zabudowy z rysunku planu. */
+  przedLinia?: Obszar;
 }
